@@ -1,0 +1,17 @@
+[package]
+name = "sweep-gui"
+description = "Native egui frontend for MacSweep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "macsweep"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+sweep-core.workspace = true

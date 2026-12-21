@@ -1,0 +1,16 @@
+[package]
+name = "sweep-core"
+description = "Cross-platform scan and cleanup engine for MacSweep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sysinfo.workspace = true
+trash.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
