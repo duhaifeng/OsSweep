@@ -22,11 +22,12 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn format_bytes_uses_binary_units() {
+    fn format_bytes_uses_decimal_units() {
         assert_eq!(format_bytes(0), "0 B");
-        assert_eq!(format_bytes(1023), "1023 B");
-        assert_eq!(format_bytes(1024), "1.0 KB");
-        assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
+        assert_eq!(format_bytes(999), "999 B");
+        assert_eq!(format_bytes(1000), "1.0 KB");
+        assert_eq!(format_bytes(1_500_000), "1.5 MB");
+        assert_eq!(format_bytes(12_000_000_000), "12 GB");
     }
 
     #[test]

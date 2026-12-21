@@ -1,5 +1,6 @@
+use crate::glyph::{self, Glyph};
 use crate::theme::{
-    self, ACCENT_A, ACCENT_B, TEXT, TEXT_DIM, TEXT_FAINT, WARNING, glass, ghost_button,
+    self, ACCENT_A, ACCENT_B, TEXT, TEXT_DIM, TEXT_FAINT, glass, ghost_button,
     primary_button,
 };
 use egui::{
@@ -19,10 +20,9 @@ mod uninstall_view;
 
 use uninstall_view::UninstallState;
 
-const CATEGORIES: [Category; 5] = [
+const CATEGORIES: [Category; 4] = [
     Category::Cache,
     Category::Log,
-    Category::Trash,
     Category::Developer,
     Category::Package,
 ];
@@ -51,7 +51,7 @@ struct CategoryStats {
     count: usize,
 }
 
-pub struct MacSweepApp {
+pub struct OsSweepApp {
     nav: Nav,
     disk: Option<DiskOverview>,
     report: Option<ScanReport>,
@@ -66,7 +66,7 @@ pub struct MacSweepApp {
     uninstall: UninstallState,
 }
 
-impl MacSweepApp {
+impl OsSweepApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
         Self {
@@ -194,7 +194,7 @@ impl MacSweepApp {
     }
 }
 
-impl eframe::App for MacSweepApp {
+impl eframe::App for OsSweepApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|input| input.time);
@@ -262,7 +262,7 @@ impl eframe::App for MacSweepApp {
     }
 }
 
-impl MacSweepApp {
+impl OsSweepApp {
     fn draw_sidebar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         egui::Panel::bottom("sidebar_footer")
             .resizable(false)
@@ -284,7 +284,7 @@ impl MacSweepApp {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(2.0);
-                ui.label(RichText::new("MacSweep").size(18.0).strong().color(TEXT));
+                ui.label(RichText::new("OsSweep").size(18.0).strong().color(TEXT));
                 ui.label(RichText::new(platform_label()).size(12.0).color(TEXT_FAINT));
             });
         });
@@ -294,23 +294,27 @@ impl MacSweepApp {
         ui.spacing_mut().item_spacing.y = 4.0;
 
         let total = self.report.as_ref().map(|_| self.stats(None).total);
-        self.nav_item(ui, Nav::Overview, "✨", "智能扫描", ACCENT_A, total);
+        self.nav_item(ui, Nav::Overview, Glyph::Scan, "智能扫描", ACCENT_A, total);
+        self.nav_item(
+            ui,
+            Nav::Uninstall,
+            Glyph::Uninstall,
+            "应用卸载",
+            Color32::from_rgb(45, 212, 191),
+            None,
+        );
         for category in CATEGORIES {
-            let (icon, color) = category_style(category);
+            let (glyph, color) = category_style(category);
             let size = self.report.as_ref().map(|_| self.stats(Some(category)).total);
-            self.nav_item(ui, Nav::Category(category), icon, category.title(), color, size);
+            self.nav_item(ui, Nav::Category(category), glyph, category.title(), color, size);
         }
-
-        ui.add_space(14.0);
-        section_label(ui, "工具");
-        self.nav_item(ui, Nav::Uninstall, "🧩", "应用卸载", Color32::from_rgb(45, 212, 191), None);
     }
 
     fn nav_item(
         &mut self,
         ui: &mut Ui,
         value: Nav,
-        icon: &str,
+        glyph: Glyph,
         label: &str,
         color: Color32,
         size: Option<u64>,
@@ -332,12 +336,12 @@ impl MacSweepApp {
             painter.rect_filled(rect, CornerRadius::same(12), glass((12.0 * hover) as u8));
         }
 
-        theme::icon_badge(
+        theme::glyph_badge(
             painter,
             Pos2::new(rect.left() + 24.0, rect.center().y),
             14.0,
             color,
-            icon,
+            glyph,
         );
         painter.text(
             Pos2::new(rect.left() + 48.0, rect.center().y),
@@ -374,7 +378,8 @@ impl MacSweepApp {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("💾").size(14.0).color(TEXT_DIM));
+                    let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    glyph::draw(ui.painter(), rect.center(), 7.5, TEXT_DIM, Glyph::Disk);
                     ui.label(RichText::new("系统磁盘").size(13.0).color(TEXT_DIM));
                 });
                 ui.label(
@@ -416,7 +421,7 @@ impl MacSweepApp {
             ui.label(RichText::new("让你的电脑焕然一新").size(30.0).strong().color(TEXT));
             ui.add_space(4.0);
             ui.label(
-                RichText::new("一键找出缓存、日志、废纸篓和开发者垃圾，预览后再安全清理。")
+                RichText::new("一键找出缓存、日志和开发者垃圾，预览后再安全清理。")
                     .size(14.0)
                     .color(TEXT_DIM),
             );
@@ -428,9 +433,9 @@ impl MacSweepApp {
             feature_chips(
                 ui,
                 &[
-                    ("🛡", "删除前逐项预览"),
-                    ("↩", "默认移到废纸篓"),
-                    ("⚡", "秒级完成扫描"),
+                    (Glyph::Shield, "删除前逐项预览"),
+                    (Glyph::Undo, "默认移到废纸篓"),
+                    (Glyph::Bolt, "秒级完成扫描"),
                 ],
             );
         });
@@ -525,7 +530,7 @@ impl MacSweepApp {
     }
 
     fn draw_category_cards(&mut self, ui: &mut Ui) {
-        const COLUMNS: usize = 3;
+        const COLUMNS: usize = 4;
         let gap = 14.0;
         let width = (ui.available_width() - gap * (COLUMNS as f32 - 1.0)) / COLUMNS as f32;
         for row in CATEGORIES.chunks(COLUMNS) {
@@ -543,12 +548,12 @@ impl MacSweepApp {
     }
 
     fn draw_category(&mut self, ui: &mut Ui, ctx: &egui::Context, category: Category) {
-        let (icon, color) = category_style(category);
+        let (glyph, color) = category_style(category);
         let stats = self.stats(Some(category));
 
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-            theme::icon_badge(ui.painter(), rect.center(), 26.0, color, icon);
+            theme::glyph_badge(ui.painter(), rect.center(), 26.0, color, glyph);
             ui.add_space(6.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
@@ -586,7 +591,7 @@ impl MacSweepApp {
         ui.add_space(20.0);
 
         if self.report.is_none() {
-            empty_state(ui, "🔍", "还没有扫描结果", "先扫描一次，就能看到这个分类下的可回收内容。");
+            empty_state(ui, Glyph::Search, "还没有扫描结果", "先扫描一次，就能看到这个分类下的可回收内容。");
             ui.vertical_centered(|ui| {
                 if primary_button(ui, "开始扫描", !self.scanning).clicked() {
                     self.start_scan(ctx);
@@ -595,7 +600,7 @@ impl MacSweepApp {
             return;
         }
         if stats.count == 0 {
-            empty_state(ui, "✨", "这里很干净", "这个分类下没有需要清理的内容。");
+            empty_state(ui, Glyph::Scan, "这里很干净", "这个分类下没有需要清理的内容。");
             return;
         }
 
@@ -642,13 +647,6 @@ impl MacSweepApp {
 
     fn draw_confirm(&mut self, ctx: &egui::Context) {
         let selected = self.stats(None).selected;
-        let has_permanent = self.report.as_ref().is_some_and(|report| {
-            report
-                .items
-                .iter()
-                .any(|item| item.selected && item.clean_mode == sweep_core::CleanMode::Permanent)
-        });
-
         egui::Modal::new(egui::Id::unique("confirm_clean"))
             .backdrop_color(Color32::from_black_alpha(150))
             .frame(
@@ -669,18 +667,10 @@ impl MacSweepApp {
                     ui.add_space(2.0);
                     ui.label(RichText::new(format_bytes(selected)).size(34.0).strong().color(TEXT));
                     ui.label(
-                        RichText::new("普通缓存会移到废纸篓，可随时恢复")
+                        RichText::new("清理的内容会移到废纸篓，可随时恢复")
                             .size(13.0)
                             .color(TEXT_DIM),
                     );
-                    if has_permanent {
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("⚠ 包含废纸篓内容，这部分将被永久删除")
-                                .size(13.0)
-                                .color(WARNING),
-                        );
-                    }
                     ui.add_space(22.0);
                 });
                 ui.columns(2, |columns| {
@@ -717,7 +707,8 @@ impl MacSweepApp {
                     .inner_margin(Margin::symmetric(20, 12))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("✔").size(15.0).color(ACCENT_A));
+                            let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                            glyph::draw(ui.painter(), rect.center(), 7.0, ACCENT_A, Glyph::Check);
                             ui.label(RichText::new(message).size(14.0).color(TEXT));
                         });
                     });
@@ -781,26 +772,26 @@ fn scan_orb(ui: &mut Ui, label: &str, progress: Option<f32>, spinning: bool) -> 
     }
 }
 
-fn feature_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
+fn feature_chips(ui: &mut Ui, chips: &[(Glyph, &str)]) {
     let chip_width = 168.0;
     let gap = 12.0;
     let total = chips.len() as f32 * chip_width + (chips.len() as f32 - 1.0) * gap;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
     let painter = ui.painter();
     let mut left = row.center().x - total / 2.0;
-    for (icon, text) in chips {
+    for (glyph, text) in chips {
         let rect = Rect::from_min_size(Pos2::new(left, row.top()), vec2(chip_width, 40.0));
         painter.rect_filled(rect, CornerRadius::same(20), glass(12));
         painter.rect_stroke(rect, CornerRadius::same(20), theme::border(), StrokeKind::Inside);
-        painter.text(
-            Pos2::new(rect.left() + 22.0, rect.center().y),
-            Align2::CENTER_CENTER,
-            icon,
-            FontId::proportional(14.0),
+        glyph::draw(
+            painter,
+            Pos2::new(rect.left() + 24.0, rect.center().y),
+            8.0,
             ACCENT_A,
+            *glyph,
         );
         painter.text(
-            Pos2::new(rect.left() + 38.0, rect.center().y),
+            Pos2::new(rect.left() + 42.0, rect.center().y),
             Align2::LEFT_CENTER,
             text,
             FontId::proportional(13.0),
@@ -811,7 +802,7 @@ fn feature_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
 }
 
 fn category_card(ui: &mut Ui, category: Category, stats: CategoryStats, width: f32) -> egui::Response {
-    let (icon, color) = category_style(category);
+    let (glyph, color) = category_style(category);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 118.0), Sense::click());
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
     let painter = ui.painter();
@@ -823,12 +814,12 @@ fn category_card(ui: &mut Ui, category: Category, stats: CategoryStats, width: f
         Stroke::new(1.0, glass(22).lerp_to_gamma(color.gamma_multiply(0.6), hover)),
         StrokeKind::Inside,
     );
-    theme::icon_badge(
+    theme::glyph_badge(
         painter,
         Pos2::new(rect.left() + 34.0, rect.top() + 34.0),
         18.0,
         color,
-        icon,
+        glyph,
     );
     painter.text(
         Pos2::new(rect.right() - 16.0, rect.top() + 34.0),
@@ -855,7 +846,7 @@ fn category_card(ui: &mut Ui, category: Category, stats: CategoryStats, width: f
 }
 
 fn item_row(ui: &mut Ui, item: &mut ScanItem) {
-    let (icon, color) = category_style(item.category);
+    let (glyph, color) = category_style(item.category);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click());
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
     let painter = ui.painter();
@@ -863,12 +854,12 @@ fn item_row(ui: &mut Ui, item: &mut ScanItem) {
     painter.rect_filled(rect, CornerRadius::same(14), glass(7 + (12.0 * hover) as u8));
     let check = Rect::from_center_size(Pos2::new(rect.left() + 26.0, rect.center().y), vec2(20.0, 20.0));
     theme::check_box(painter, check, item.selected);
-    theme::icon_badge(
+    theme::glyph_badge(
         painter,
         Pos2::new(rect.left() + 68.0, rect.center().y),
         17.0,
         color,
-        icon,
+        glyph,
     );
 
     let text_left = rect.left() + 96.0;
@@ -900,11 +891,11 @@ fn item_row(ui: &mut Ui, item: &mut ScanItem) {
     }
 }
 
-fn empty_state(ui: &mut Ui, icon: &str, title: &str, hint: &str) {
+fn empty_state(ui: &mut Ui, glyph: Glyph, title: &str, hint: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space(70.0);
         let (rect, _) = ui.allocate_exact_size(vec2(80.0, 80.0), Sense::hover());
-        theme::icon_badge(ui.painter(), rect.center(), 36.0, ACCENT_B, icon);
+        theme::glyph_badge(ui.painter(), rect.center(), 36.0, ACCENT_B, glyph);
         ui.add_space(12.0);
         ui.label(RichText::new(title).size(20.0).strong().color(TEXT));
         ui.label(RichText::new(hint).size(13.0).color(TEXT_DIM));
@@ -932,13 +923,12 @@ fn sidebar_link(ui: &mut Ui, text: &str) -> egui::Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn category_style(category: Category) -> (&'static str, Color32) {
+fn category_style(category: Category) -> (Glyph, Color32) {
     match category {
-        Category::Cache => ("🗄", Color32::from_rgb(96, 165, 250)),
-        Category::Log => ("📄", Color32::from_rgb(251, 191, 36)),
-        Category::Trash => ("🗑", Color32::from_rgb(248, 113, 113)),
-        Category::Developer => ("🛠", Color32::from_rgb(167, 139, 250)),
-        Category::Package => ("📦", Color32::from_rgb(52, 211, 153)),
+        Category::Cache => (Glyph::Cache, Color32::from_rgb(96, 165, 250)),
+        Category::Log => (Glyph::Log, Color32::from_rgb(251, 191, 36)),
+        Category::Developer => (Glyph::Developer, Color32::from_rgb(167, 139, 250)),
+        Category::Package => (Glyph::Package, Color32::from_rgb(52, 211, 153)),
     }
 }
 

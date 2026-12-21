@@ -1,4 +1,5 @@
 use crate::platform::{Category, JunkRule, ScanMode, junk_rules};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,22 +130,48 @@ pub fn path_size(path: &Path) -> std::io::Result<u64> {
         return Ok(0);
     }
     if metadata.is_file() {
-        return Ok(metadata.len());
+        return Ok(disk_usage(&metadata));
     }
 
     let mut total = 0_u64;
-    for entry in WalkDir::new(path).follow_links(false).into_iter() {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => continue,
-        };
-        if entry.file_type().is_file() {
-            if let Ok(meta) = entry.metadata() {
-                total = total.saturating_add(meta.len());
-            }
+    let mut seen_links: HashSet<(u64, u64)> = HashSet::new();
+    for entry in WalkDir::new(path).follow_links(false).into_iter().flatten() {
+        if !entry.file_type().is_file() {
+            continue;
         }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if is_extra_hard_link(&meta, &mut seen_links) {
+            continue;
+        }
+        total = total.saturating_add(disk_usage(&meta));
     }
     Ok(total)
+}
+
+/// 磁盘实际占用（与 Finder 的"占用空间"一致）：按分配的块数计算，APFS 压缩、稀疏文件都会反映出来。
+#[cfg(unix)]
+fn disk_usage(meta: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.blocks().saturating_mul(512)
+}
+
+#[cfg(not(unix))]
+fn disk_usage(meta: &fs::Metadata) -> u64 {
+    meta.len()
+}
+
+/// 同一个 inode 的硬链接只计一次。
+#[cfg(unix)]
+fn is_extra_hard_link(meta: &fs::Metadata, seen: &mut HashSet<(u64, u64)>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() > 1 && !seen.insert((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn is_extra_hard_link(_meta: &fs::Metadata, _seen: &mut HashSet<(u64, u64)>) -> bool {
+    false
 }
 
 pub fn is_protected_path(path: &Path) -> bool {

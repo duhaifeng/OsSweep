@@ -1,8 +1,9 @@
 //! 「应用卸载」页面：应用列表、残留分析、确认卸载。
 
 use super::{
-    MacSweepApp, Nav, empty_state, ellipsize, section_label, shorten_home,
+    OsSweepApp, Nav, empty_state, ellipsize, section_label, shorten_home,
 };
+use crate::glyph::Glyph;
 use crate::icons::IconCache;
 use crate::theme::{
     self, ACCENT_A, ACCENT_B, TEXT, TEXT_DIM, TEXT_FAINT, WARNING, ghost_button, glass,
@@ -163,7 +164,7 @@ impl UninstallState {
     }
 }
 
-impl MacSweepApp {
+impl OsSweepApp {
     pub(super) fn draw_uninstall(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let full = ui.available_rect_before_wrap();
         let gap = 24.0;
@@ -232,8 +233,8 @@ impl MacSweepApp {
         match state.sort {
             SortKey::Name => visible.sort_by_key(|app| app.name.to_lowercase()),
             SortKey::Size => visible.sort_by(|a, b| {
-                b.bytes
-                    .cmp(&a.bytes)
+                b.total_bytes
+                    .cmp(&a.total_bytes)
                     .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             }),
         }
@@ -287,7 +288,7 @@ impl MacSweepApp {
         let Some(analysis) = state.analysis.as_mut() else {
             empty_state(
                 ui,
-                "🧩",
+                Glyph::Uninstall,
                 "选择一个应用",
                 "在左侧选择应用，查看它的本体和散落在系统里的残留数据。",
             );
@@ -385,7 +386,7 @@ impl MacSweepApp {
         }
 
         if analysis.files.is_empty() {
-            empty_state(ui, "✨", "没有找到相关文件", "这个应用没有可清理的内容。");
+            empty_state(ui, Glyph::Scan, "没有找到相关文件", "这个应用没有可清理的内容。");
             return;
         }
 
@@ -603,11 +604,11 @@ fn app_row(
         FontId::proportional(11.5),
         TEXT_FAINT,
     );
-    if app.bytes > 0 {
+    if app.total_bytes > 0 {
         painter.text(
             Pos2::new(rect.right() - 12.0, rect.center().y),
             Align2::RIGHT_CENTER,
-            format_bytes(app.bytes),
+            format_bytes(app.total_bytes),
             FontId::proportional(12.5),
             TEXT_DIM,
         );

@@ -1,6 +1,6 @@
 [package]
 name = "sweep-gui"
-description = "Native egui frontend for MacSweep"
+description = "Native egui frontend for OsSweep"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ authors.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "macsweep"
+name = "ossweep"
 path = "src/main.rs"
 
 [dependencies]

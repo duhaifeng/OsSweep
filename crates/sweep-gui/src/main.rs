@@ -1,9 +1,10 @@
 mod app;
 mod fonts;
+mod glyph;
 mod icons;
 mod theme;
 
-use app::MacSweepApp;
+use app::OsSweepApp;
 
 fn main() -> eframe::Result {
     if std::env::args().any(|arg| arg == "--scan") {
@@ -21,18 +22,18 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1080.0, 720.0])
             .with_min_inner_size([880.0, 560.0])
-            .with_title("MacSweep"),
+            .with_title("OsSweep"),
         centered: true,
         system_font_fallback: true,
         ..Default::default()
     };
 
     eframe::run_native(
-        "MacSweep",
+        "OsSweep",
         options,
         Box::new(|cc| {
             fonts::install(&cc.egui_ctx);
-            Ok(Box::new(MacSweepApp::new(cc)))
+            Ok(Box::new(OsSweepApp::new(cc)))
         }),
     )
 }
@@ -44,7 +45,7 @@ fn print_analysis(query: Option<&str>) {
         for app in &apps {
             println!(
                 "{:>10}  {}  ({})",
-                sweep_core::format_bytes(app.bytes),
+                sweep_core::format_bytes(app.total_bytes),
                 app.name,
                 app.id.as_deref().unwrap_or("-")
             );

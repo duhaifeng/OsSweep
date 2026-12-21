@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 pub enum Category {
     Cache,
     Log,
-    Trash,
     Developer,
     Package,
 }
@@ -14,7 +13,6 @@ impl Category {
         match self {
             Self::Cache => "系统缓存",
             Self::Log => "日志",
-            Self::Trash => "废纸篓",
             Self::Developer => "开发者缓存",
             Self::Package => "包管理缓存",
         }
@@ -24,7 +22,6 @@ impl Category {
         match self {
             Self::Cache => "应用和系统产生的可重建缓存",
             Self::Log => "过期日志，删除后不影响日常使用",
-            Self::Trash => "已丢进废纸篓的文件，清理后无法恢复",
             Self::Developer => "编译产物和工具链缓存，下次构建会重新生成",
             Self::Package => "npm、Cargo、Homebrew 等下载缓存",
         }
@@ -79,13 +76,6 @@ fn macos_rules(home: &Path) -> Vec<JunkRule> {
     vec![
         children(Category::Cache, home.join("Library/Caches"), true),
         children(Category::Log, home.join("Library/Logs"), true),
-        JunkRule {
-            category: Category::Trash,
-            path: home.join(".Trash"),
-            mode: ScanMode::Children,
-            default_selected: false,
-            clean_mode: super::CleanMode::Permanent,
-        },
         children(
             Category::Developer,
             home.join("Library/Developer/Xcode/DerivedData"),
@@ -121,13 +111,6 @@ fn linux_rules(home: &Path) -> Vec<JunkRule> {
     vec![
         children(Category::Cache, home.join(".cache"), true),
         children(Category::Log, home.join(".local/share/logs"), true),
-        JunkRule {
-            category: Category::Trash,
-            path: home.join(".local/share/Trash/files"),
-            mode: ScanMode::Children,
-            default_selected: false,
-            clean_mode: super::CleanMode::Permanent,
-        },
         whole(
             Category::Developer,
             home.join(".cargo/registry/cache"),

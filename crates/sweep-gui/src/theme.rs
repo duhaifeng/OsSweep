@@ -3,6 +3,7 @@ use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Pos2, Rect, Response, Sense,
     Shape, Stroke, StrokeKind, Ui, Vec2, vec2,
 };
+use crate::glyph::{self, Glyph};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub const TEXT: Color32 = Color32::from_rgb(245, 242, 255);
@@ -149,6 +150,11 @@ pub fn icon_badge(painter: &Painter, center: Pos2, radius: f32, color: Color32, 
     );
 }
 
+pub fn glyph_badge(painter: &Painter, center: Pos2, radius: f32, color: Color32, glyph: Glyph) {
+    painter.circle_filled(center, radius, color.gamma_multiply(0.22));
+    glyph::draw(painter, center, radius * 0.6, color, glyph);
+}
+
 pub fn primary_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
     let font = FontId::proportional(15.0);
     let width = ui
@@ -208,13 +214,7 @@ pub fn ghost_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
 pub fn check_box(painter: &Painter, rect: Rect, checked: bool) {
     if checked {
         rounded_gradient(painter, rect, 6.0, ACCENT_A, ACCENT_B);
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            "✔",
-            FontId::proportional(12.0),
-            Color32::WHITE,
-        );
+        glyph::draw(painter, rect.center(), 5.0, Color32::WHITE, Glyph::Check);
     } else {
         painter.rect_filled(rect, CornerRadius::same(6), glass(8));
         painter.rect_stroke(

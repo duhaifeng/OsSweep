@@ -11,6 +11,8 @@ use crate::scan::path_size;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::thread;
 use sysinfo::{ProcessesToUpdate, System};
 
 #[derive(Debug, Clone)]
@@ -21,7 +23,10 @@ pub struct InstalledApp {
     pub version: Option<String>,
     /// macOS 上是 `.app` 目录，Linux 上是 `.desktop` 文件。
     pub path: PathBuf,
+    /// 应用本体的磁盘占用。
     pub bytes: u64,
+    /// 本体 + 全部残留数据的合计占用（与 CleanMyMac 等工具的口径一致）。
+    pub total_bytes: u64,
     /// 应用本体是否允许由本工具移除（Linux 系统包需要用包管理器卸载）。
     pub removable: bool,
     /// macOS 上是 `.icns` 文件；Linux 上是 `.desktop` 里的 `Icon=`（绝对路径或图标名）。
@@ -100,12 +105,33 @@ pub fn list_installed_apps() -> Vec<InstalledApp> {
         PlatformKind::MacOs => list_macos_apps(),
         _ => list_desktop_apps(),
     };
+    fill_totals(&mut apps);
     apps.sort_by(|a, b| {
-        b.bytes
-            .cmp(&a.bytes)
+        b.total_bytes
+            .cmp(&a.total_bytes)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     apps
+}
+
+/// 为每个应用计算"本体 + 残留"的合计，多线程并行。
+fn fill_totals(apps: &mut [InstalledApp]) {
+    if apps.is_empty() {
+        return;
+    }
+    let snapshot = apps.to_vec();
+    let threads = thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    let chunk = apps.len().div_ceil(threads).max(1);
+    thread::scope(|scope| {
+        for part in apps.chunks_mut(chunk) {
+            let snapshot = &snapshot;
+            scope.spawn(move || {
+                for app in part {
+                    app.total_bytes = analyze_app(app, snapshot).total_bytes();
+                }
+            });
+        }
+    });
 }
 
 fn list_macos_apps() -> Vec<InstalledApp> {
@@ -154,14 +180,127 @@ fn read_macos_app(path: &Path) -> Option<InstalledApp> {
         return None;
     }
 
+    let name = localized_app_name(path, string("CFBundleDevelopmentRegion").as_deref())
+        .or_else(|| string("CFBundleDisplayName"))
+        .unwrap_or(stem);
+
     Some(InstalledApp {
-        name: stem,
+        name,
         id,
         version: string("CFBundleShortVersionString").or_else(|| string("CFBundleVersion")),
         path: path.to_owned(),
         bytes: 0,
+        total_bytes: 0,
         removable: true,
         icon: macos_icon_path(path, info.as_ref()),
+    })
+}
+
+/// 系统偏好语言（`defaults read -g AppleLanguages`），如 `["en-CN", "zh-Hans-CN"]`。
+fn preferred_languages() -> &'static [String] {
+    static LANGUAGES: OnceLock<Vec<String>> = OnceLock::new();
+    LANGUAGES.get_or_init(|| {
+        let output = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleLanguages"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default();
+        output
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim().trim_end_matches(',').trim_matches('"');
+                (!line.is_empty() && line != "(" && line != ")").then(|| line.to_owned())
+            })
+            .collect()
+    })
+}
+
+/// `zh-Hans-CN` → `zh-Hans-CN`、`zh_Hans_CN`、`zh-Hans`、`zh_CN`、`zh`……
+fn lproj_candidates(language: &str) -> Vec<String> {
+    let parts: Vec<&str> = language.split('-').collect();
+    let mut out = vec![language.to_owned(), language.replace('-', "_")];
+    if parts.len() > 2 {
+        out.push(parts[..2].join("-"));
+        out.push(parts[..2].join("_"));
+    }
+    match parts.get(1).copied() {
+        Some("Hans") => out.push("zh_CN".into()),
+        Some("Hant") => out.extend(["zh_TW".into(), "zh_HK".into()]),
+        _ => {}
+    }
+    out.push(parts[0].to_owned());
+    out
+}
+
+fn language_base(tag: &str) -> String {
+    let base = tag
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(tag)
+        .to_lowercase();
+    if base == "english" { "en".into() } else { base }
+}
+
+/// 应用在系统语言下的显示名（例如目录名 `ME.app`，但显示为"京ME"）。
+///
+/// 与系统一致：按偏好语言顺序，取应用第一个有本地化目录的语言；
+/// 若先遇到的是应用的开发语言，则使用 `Info.plist` 里的名字（返回 `None`）。
+fn localized_app_name(app: &Path, development_region: Option<&str>) -> Option<String> {
+    let resources = app.join("Contents/Resources");
+    let development = language_base(development_region.unwrap_or("en"));
+
+    for language in preferred_languages() {
+        let existing = lproj_candidates(language)
+            .into_iter()
+            .map(|name| resources.join(format!("{name}.lproj")))
+            .find(|dir| dir.is_dir());
+        if let Some(dir) = existing {
+            let file = dir.join("InfoPlist.strings");
+            return read_strings_value(&file, "CFBundleDisplayName")
+                .or_else(|| read_strings_value(&file, "CFBundleName"));
+        }
+        if language_base(language) == development {
+            return None;
+        }
+    }
+    None
+}
+
+/// 读取 `InfoPlist.strings` 里的某个键；支持 plist（XML/二进制）和老式文本格式。
+fn read_strings_value(file: &Path, key: &str) -> Option<String> {
+    let bytes = fs::read(file).ok()?;
+    if let Ok(value) = plist::Value::from_reader(std::io::Cursor::new(&bytes))
+        && let Some(found) = value
+            .as_dictionary()
+            .and_then(|dict| dict.get(key))
+            .and_then(plist::Value::as_string)
+    {
+        return Some(found.trim().to_owned()).filter(|v| !v.is_empty());
+    }
+
+    let text = if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        let little = bytes[0] == 0xFF;
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| {
+                if little {
+                    u16::from_le_bytes([pair[0], pair[1]])
+                } else {
+                    u16::from_be_bytes([pair[0], pair[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    text.lines().find_map(|line| {
+        let (left, right) = line.split_once('=')?;
+        (left.trim().trim_matches('"') == key)
+            .then(|| right.trim().trim_end_matches(';').trim().trim_matches('"').to_owned())
+            .filter(|value| !value.is_empty())
     })
 }
 
@@ -261,6 +400,7 @@ fn read_desktop_entry(path: &Path, home: Option<&Path>) -> Option<InstalledApp> 
         version: None,
         path: path.to_owned(),
         bytes: 0,
+        total_bytes: 0,
         removable: home.is_some_and(|home| path.starts_with(home)),
         icon,
     })
@@ -291,6 +431,10 @@ struct Query {
     names: Vec<String>,
     /// 更长且以本应用 ID 为前缀的其他已安装应用 ID（例如 Chrome 与 Chrome Canary）。
     other_ids: Vec<String>,
+    /// 厂商名（`com.google.Chrome` → `google`、`Google Chrome` → `Google`）。
+    vendors: Vec<String>,
+    /// 厂商目录下的产品名（`Google/Chrome` 里的 `Chrome`）。
+    products: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -301,6 +445,8 @@ enum Matcher {
     Contains,
     /// `~/.name` 形式的隐藏目录。
     DotDir,
+    /// `<目录>/<厂商>/<产品>` 两级结构（如 `Application Support/Google/Chrome`）。
+    Vendor,
 }
 
 struct Spot {
@@ -336,6 +482,22 @@ fn analyze_in(
 
     let mut seen: HashSet<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
     for spot in spots(home, system_roots) {
+        if matches!(spot.matcher, Matcher::Vendor) {
+            for path in vendor_children(&spot.dir, &query) {
+                if !seen.insert(path.clone()) {
+                    continue;
+                }
+                files.push(AppFile {
+                    kind: spot.kind,
+                    bytes: path_size(&path).unwrap_or(0),
+                    path,
+                    selected: false,
+                    exact: false,
+                    system_level: spot.system_level,
+                });
+            }
+            continue;
+        }
         let Ok(entries) = fs::read_dir(&spot.dir) else {
             continue;
         };
@@ -401,11 +563,81 @@ fn build_query(app: &InstalledApp, installed: &[InstalledApp]) -> Query {
         })
         .collect();
 
+    let (vendors, products) = vendors_and_products(&ids, &names);
     Query {
         ids,
         names,
         other_ids,
+        vendors,
+        products,
     }
+}
+
+fn vendors_and_products(ids: &[String], names: &[String]) -> (Vec<String>, Vec<String>) {
+    fn push_unique(list: &mut Vec<String>, value: &str) {
+        let value = value.trim();
+        if value.chars().count() >= 3 && !list.iter().any(|v| v.eq_ignore_ascii_case(value)) {
+            list.push(value.to_owned());
+        }
+    }
+
+    let mut vendors = Vec::new();
+    let mut products = Vec::new();
+
+    for id in ids {
+        let segments: Vec<&str> = id.split('.').collect();
+        // com.google.Chrome → google / Chrome；abnerworks.Typora → abnerworks / Typora
+        let vendor_index = if segments.len() >= 3 { 1 } else { 0 };
+        if segments.len() >= 2 {
+            push_unique(&mut vendors, segments[vendor_index]);
+            if let Some(last) = segments.last() {
+                push_unique(&mut products, last);
+            }
+        }
+    }
+    for name in names {
+        push_unique(&mut products, name);
+        // "Google Chrome" → 厂商 Google，产品 Chrome
+        if let Some((first, rest)) = name.split_once(' ') {
+            push_unique(&mut vendors, first);
+            push_unique(&mut products, rest);
+        }
+    }
+    (vendors, products)
+}
+
+/// 在 `<dir>/<厂商>/<产品>` 里找属于该应用的目录。
+fn vendor_children(dir: &Path, query: &Query) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !query.vendors.iter().any(|v| v.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        let Ok(children) = fs::read_dir(entry.path()) else {
+            continue;
+        };
+        for child in children.flatten() {
+            let child_name = child.file_name().to_string_lossy().into_owned();
+            let stem = strip_known_suffix(&child_name);
+            let is_other_app = query
+                .other_ids
+                .iter()
+                .any(|other| stem == other || stem.starts_with(&format!("{other}.")));
+            if !is_other_app
+                && query
+                    .products
+                    .iter()
+                    .any(|product| stem.eq_ignore_ascii_case(product))
+            {
+                found.push(child.path());
+            }
+        }
+    }
+    found
 }
 
 fn macos_executable_name(app_path: &Path) -> Option<String> {
@@ -447,6 +679,7 @@ fn match_entry(entry: &str, matcher: Matcher, query: &Query) -> Option<bool> {
             .iter()
             .any(|id| entry.contains(id.as_str()))
             .then_some(true),
+        Matcher::Vendor => None,
         Matcher::DotDir => {
             let hidden = stem.strip_prefix('.')?;
             let hit = query
@@ -470,7 +703,7 @@ fn strip_known_suffix(name: &str) -> &str {
 
 fn spots(home: &Path, system_roots: &[PathBuf]) -> Vec<Spot> {
     use AppFileKind as K;
-    use Matcher::{Contains, DotDir, Standard};
+    use Matcher::{Contains, DotDir, Standard, Vendor};
 
     let mut spots = Vec::new();
     let mut add = |dir: PathBuf, kind: AppFileKind, matcher: Matcher, system_level: bool| {
@@ -486,7 +719,10 @@ fn spots(home: &Path, system_roots: &[PathBuf]) -> Vec<Spot> {
         PlatformKind::MacOs => {
             let lib = home.join("Library");
             add(lib.join("Application Support"), K::Support, Standard, false);
+            add(lib.join("Application Support"), K::Support, Vendor, false);
             add(lib.join("Caches"), K::Cache, Standard, false);
+            add(lib.join("Caches"), K::Cache, Vendor, false);
+            add(lib.join("Logs"), K::Logs, Vendor, false);
             add(lib.join("Preferences"), K::Preferences, Standard, false);
             add(lib.join("Preferences/ByHost"), K::Preferences, Standard, false);
             add(lib.join("Logs"), K::Logs, Standard, false);
@@ -512,8 +748,11 @@ fn spots(home: &Path, system_roots: &[PathBuf]) -> Vec<Spot> {
         }
         _ => {
             add(home.join(".config"), K::Config, Standard, false);
+            add(home.join(".config"), K::Config, Vendor, false);
             add(home.join(".cache"), K::Cache, Standard, false);
+            add(home.join(".cache"), K::Cache, Vendor, false);
             add(home.join(".local/share"), K::Support, Standard, false);
+            add(home.join(".local/share"), K::Support, Vendor, false);
             add(home.join(".local/state"), K::Logs, Standard, false);
             add(home.join(".var/app"), K::Container, Standard, false);
             add(home.to_owned(), K::Hidden, DotDir, false);
@@ -576,6 +815,7 @@ mod tests {
             version: None,
             path: dir.join(format!("Applications/{name}.app")),
             bytes: 100,
+            total_bytes: 0,
             removable: true,
             icon: None,
         }
@@ -633,11 +873,51 @@ mod tests {
     }
 
     #[test]
+    fn finds_vendor_product_directories() {
+        if current_platform() != PlatformKind::MacOs {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let lib = home.join("Library");
+
+        let chrome = demo_app(home, "com.demo.Browser", "Demo Browser");
+        let canary = demo_app(home, "com.demo.Browser.canary", "Demo Browser Canary");
+
+        make(&lib.join("Application Support/Demo/Browser/Default/db"), 10);
+        make(&lib.join("Caches/Demo/Browser/cache.bin"), 10);
+        make(&lib.join("Application Support/Demo/Browser Canary/db"), 10);
+        make(&lib.join("Application Support/Demo/Other/db"), 10);
+
+        let analysis = analyze_in(&chrome, &[chrome.clone(), canary], home, &[]);
+        let paths: Vec<String> = analysis
+            .files
+            .iter()
+            .map(|f| f.path.strip_prefix(home).unwrap().display().to_string())
+            .collect();
+        assert!(paths.contains(&"Library/Application Support/Demo/Browser".to_owned()), "{paths:?}");
+        assert!(paths.contains(&"Library/Caches/Demo/Browser".to_owned()), "{paths:?}");
+        assert!(!paths.iter().any(|p| p.contains("Canary") || p.contains("Other")), "{paths:?}");
+        assert!(analysis.files.iter().filter(|f| f.kind != AppFileKind::Bundle).all(|f| !f.selected));
+    }
+
+    #[test]
+    fn reads_localized_strings_in_text_format() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("InfoPlist.strings");
+        fs::write(&file, "\"CFBundleDisplayName\" = \"京ME\";\n\"CFBundleName\" = \"ME\";\n").unwrap();
+        assert_eq!(read_strings_value(&file, "CFBundleDisplayName").as_deref(), Some("京ME"));
+        assert_eq!(read_strings_value(&file, "Missing"), None);
+    }
+
+    #[test]
     fn match_entry_rules() {
         let query = Query {
             ids: vec!["com.demo.Notes".into()],
             names: vec!["Notes Pro".into()],
             other_ids: vec![],
+            vendors: vec![],
+            products: vec![],
         };
         assert_eq!(match_entry("com.demo.Notes.plist", Matcher::Standard, &query), Some(true));
         assert_eq!(match_entry("com.demo.Notes.ShipIt", Matcher::Standard, &query), Some(true));

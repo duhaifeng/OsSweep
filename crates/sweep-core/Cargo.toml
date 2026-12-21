@@ -1,6 +1,6 @@
 [package]
 name = "sweep-core"
-description = "Cross-platform scan and cleanup engine for MacSweep"
+description = "Cross-platform scan and cleanup engine for OsSweep"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
