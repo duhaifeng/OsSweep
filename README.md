@@ -27,6 +27,10 @@ cargo run -p sweep-gui -- --scan
 - npm、Cargo、用户级 `.cache` 等包管理缓存
 - 删除前预览路径和体积
 - 普通项目移到废纸篓；废纸篓分类需确认后永久删除
+- 应用卸载：列出已安装应用（显示应用图标，可按名称或大小排序），分析本体和 `~/Library`（Application Support、Caches、Preferences、Containers 等）及家目录隐藏目录中的残留数据，一并移到废纸篓
+  - 按 Bundle ID 精确匹配的默认勾选；仅按名称匹配、系统级的默认不勾选
+  - 属于其他已安装应用的文件（如 `com.x.App.Beta`）会被排除；运行中的应用不允许卸载
+  - 命令行预览：`cargo run -p sweep-gui -- --analyze "应用名"`
 
 ## 安全约定
 

@@ -8,6 +8,7 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+plist = "1.11.0"
 sysinfo.workspace = true
 trash.workspace = true
 walkdir.workspace = true

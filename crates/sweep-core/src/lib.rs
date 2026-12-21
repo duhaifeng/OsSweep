@@ -3,8 +3,13 @@ mod disk;
 mod format;
 mod platform;
 mod scan;
+mod uninstall;
 
 pub use clean::{CleanMode, CleanReport, clean_items};
+pub use uninstall::{
+    AppAnalysis, AppFile, AppFileKind, InstalledApp, analyze_app, is_app_running,
+    list_installed_apps, uninstall_files,
+};
 pub use disk::{DiskOverview, disk_overview};
 pub use format::format_bytes;
 pub use platform::{Category, PlatformKind, current_platform};

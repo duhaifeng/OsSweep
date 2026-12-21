@@ -15,6 +15,10 @@ use sweep_core::{
     format_bytes,
 };
 
+mod uninstall_view;
+
+use uninstall_view::UninstallState;
+
 const CATEGORIES: [Category; 5] = [
     Category::Cache,
     Category::Log,
@@ -28,6 +32,7 @@ const TOAST_SECONDS: f64 = 4.0;
 enum Nav {
     Overview,
     Category(Category),
+    Uninstall,
 }
 
 enum ScanEvent {
@@ -58,6 +63,7 @@ pub struct MacSweepApp {
     scan_rx: Option<Receiver<ScanEvent>>,
     clean_rx: Option<Receiver<CleanEvent>>,
     cancel: Arc<AtomicBool>,
+    uninstall: UninstallState,
 }
 
 impl MacSweepApp {
@@ -75,6 +81,7 @@ impl MacSweepApp {
             scan_rx: None,
             clean_rx: None,
             cancel: Arc::new(AtomicBool::new(false)),
+            uninstall: UninstallState::default(),
         }
     }
 
@@ -192,7 +199,14 @@ impl eframe::App for MacSweepApp {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|input| input.time);
         self.poll_jobs(now);
-        if self.scanning || self.cleaning {
+        if let Some(message) = self.uninstall.poll(&ctx) {
+            self.toast = Some((message, now));
+            self.disk = disk_overview();
+        }
+        if self.nav == Nav::Uninstall {
+            self.uninstall.ensure_loaded(&ctx);
+        }
+        if self.scanning || self.cleaning || self.uninstall.is_working() {
             ctx.request_repaint();
         }
 
@@ -209,7 +223,8 @@ impl eframe::App for MacSweepApp {
             )
             .show(ui, |ui| self.draw_sidebar(ui, &ctx));
 
-        let show_action_bar = matches!(self.nav, Nav::Category(_)) && self.report.is_some();
+        let show_action_bar = (matches!(self.nav, Nav::Category(_)) && self.report.is_some())
+            || self.has_uninstall_bar();
         if show_action_bar {
             egui::Panel::bottom("action_bar")
                 .resizable(false)
@@ -220,7 +235,13 @@ impl eframe::App for MacSweepApp {
                     top: 8,
                     bottom: 20,
                 }))
-                .show(ui, |ui| self.draw_action_bar(ui));
+                .show(ui, |ui| {
+                    if self.nav == Nav::Uninstall {
+                        self.draw_uninstall_bar(ui);
+                    } else {
+                        self.draw_action_bar(ui);
+                    }
+                });
         }
 
         egui::CentralPanel::default()
@@ -228,10 +249,14 @@ impl eframe::App for MacSweepApp {
             .show(ui, |ui| match self.nav {
                 Nav::Overview => self.draw_overview(ui, &ctx),
                 Nav::Category(category) => self.draw_category(ui, &ctx, category),
+                Nav::Uninstall => self.draw_uninstall(ui, &ctx),
             });
 
         if self.confirm_clean {
             self.draw_confirm(&ctx);
+        }
+        if self.uninstall.confirm {
+            self.draw_confirm_uninstall(&ctx);
         }
         self.draw_toast(&ctx, now);
     }
@@ -275,6 +300,10 @@ impl MacSweepApp {
             let size = self.report.as_ref().map(|_| self.stats(Some(category)).total);
             self.nav_item(ui, Nav::Category(category), icon, category.title(), color, size);
         }
+
+        ui.add_space(14.0);
+        section_label(ui, "工具");
+        self.nav_item(ui, Nav::Uninstall, "🧩", "应用卸载", Color32::from_rgb(45, 212, 191), None);
     }
 
     fn nav_item(

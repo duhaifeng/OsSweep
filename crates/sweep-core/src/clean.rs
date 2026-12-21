@@ -37,7 +37,7 @@ pub fn clean_items(items: &[ScanItem]) -> CleanReport {
     report
 }
 
-fn clean_path(path: &Path, mode: CleanMode) -> Result<(), String> {
+pub(crate) fn clean_path(path: &Path, mode: CleanMode) -> Result<(), String> {
     if is_protected_path(path) {
         return Err("受保护路径，已跳过".into());
     }
