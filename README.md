@@ -11,6 +11,8 @@ The current version is written in Rust:
 
 Without a flag, `ossweep` opens the graphical interface. The same binary can also scan or analyze an app from the terminal.
 
+The interface follows the system language on first launch and currently supports English and Simplified Chinese. The flag button beside the OsSweep icon shows the current language; click it to switch. The choice is remembered. `--lang en` or `--lang zh-Hans` overrides the language for that run.
+
 ## Features
 
 - Disk overview with available space
@@ -63,6 +65,7 @@ These flags stay in the terminal.
 ossweep --scan
 ossweep --analyze
 ossweep --analyze "App Name"
+ossweep --lang en --scan
 ```
 
 `--scan` prints the largest findings and the total size. `--analyze` lists installed apps; with a name, it prints that app's bundle and leftover files, including which ones would be selected by default.

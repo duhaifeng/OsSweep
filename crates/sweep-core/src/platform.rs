@@ -8,26 +8,6 @@ pub enum Category {
     Package,
 }
 
-impl Category {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Cache => "系统缓存",
-            Self::Log => "日志",
-            Self::Developer => "开发者缓存",
-            Self::Package => "包管理缓存",
-        }
-    }
-
-    pub fn hint(self) -> &'static str {
-        match self {
-            Self::Cache => "应用和系统产生的可重建缓存",
-            Self::Log => "过期日志，删除后不影响日常使用",
-            Self::Developer => "编译产物和工具链缓存，下次构建会重新生成",
-            Self::Package => "npm、Cargo、Homebrew 等下载缓存",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlatformKind {
     MacOs,

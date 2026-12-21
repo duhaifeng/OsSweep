@@ -94,7 +94,9 @@ pack_deb() {
 Type=Application
 Name=OsSweep
 GenericName=Disk Cleaner
-Comment=先扫描、再预览、确认后清理
+GenericName[zh_CN]=磁盘清理工具
+Comment=Scan, preview, then clean
+Comment[zh_CN]=先扫描、再预览、确认后清理
 Exec=ossweep
 Icon=ossweep
 Terminal=false
@@ -143,7 +145,8 @@ Depends: $depends
 Recommends: libvulkan1, mesa-vulkan-drivers, libfontconfig1, libx11-6, libxkbcommon0, libwayland-client0
 Homepage: https://github.com/duhaifeng/OsSweep
 Description: lightweight disk cleaner for macOS and Linux
- 先扫描、再预览、确认后清理。清理项默认移到废纸篓。
+ Scan first, preview what was found, then confirm before anything is removed.
+ Items go to the Trash by default.
 EOF
 
   chmod 755 "$stage"

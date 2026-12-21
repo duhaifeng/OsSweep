@@ -1,4 +1,6 @@
+use crate::flags;
 use crate::glyph::{self, Glyph};
+use crate::i18n::{self, Locale, Strings};
 use crate::theme::{
     self, ACCENT_A, ACCENT_B, TEXT, TEXT_DIM, TEXT_FAINT, glass, ghost_button,
     primary_button,
@@ -52,6 +54,7 @@ struct CategoryStats {
 }
 
 pub struct OsSweepApp {
+    locale: Locale,
     nav: Nav,
     disk: Option<DiskOverview>,
     report: Option<ScanReport>,
@@ -64,12 +67,14 @@ pub struct OsSweepApp {
     clean_rx: Option<Receiver<CleanEvent>>,
     cancel: Arc<AtomicBool>,
     uninstall: UninstallState,
+    app_icon: Option<egui::TextureHandle>,
 }
 
 impl OsSweepApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, locale: Locale) -> Self {
         theme::apply(&cc.egui_ctx);
         Self {
+            locale,
             nav: Nav::Overview,
             disk: disk_overview(),
             report: None,
@@ -82,7 +87,17 @@ impl OsSweepApp {
             clean_rx: None,
             cancel: Arc::new(AtomicBool::new(false)),
             uninstall: UninstallState::default(),
+            app_icon: crate::app_icon::load_texture(&cc.egui_ctx),
         }
+    }
+
+    fn t(&self) -> &'static Strings {
+        self.locale.strings()
+    }
+
+    fn toggle_locale(&mut self) {
+        self.locale = self.locale.toggle();
+        i18n::save(self.locale);
     }
 
     fn start_scan(&mut self, ctx: &egui::Context) {
@@ -157,13 +172,16 @@ impl OsSweepApp {
         if let Some(rx) = &self.clean_rx {
             while let Ok(CleanEvent::Finished(result)) = rx.try_recv() {
                 self.cleaning = false;
+                let strings = self.t();
                 let message = if result.failed == 0 {
-                    format!("已释放 {}，共清理 {} 项", format_bytes(result.bytes), result.removed)
+                    Strings::fill(
+                        strings.cleaned,
+                        &[&format_bytes(result.bytes), &result.removed.to_string()],
+                    )
                 } else {
-                    format!(
-                        "已释放 {}，{} 项未能清理",
-                        format_bytes(result.bytes),
-                        result.failed
+                    Strings::fill(
+                        strings.cleaned_partial,
+                        &[&format_bytes(result.bytes), &result.failed.to_string()],
                     )
                 };
                 self.toast = Some((message, now));
@@ -199,7 +217,7 @@ impl eframe::App for OsSweepApp {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|input| input.time);
         self.poll_jobs(now);
-        if let Some(message) = self.uninstall.poll(&ctx) {
+        if let Some(message) = self.uninstall.poll(&ctx, self.t()) {
             self.toast = Some((message, now));
             self.disk = disk_overview();
         }
@@ -213,7 +231,7 @@ impl eframe::App for OsSweepApp {
         theme::paint_background(ui.painter(), ui.max_rect());
 
         egui::Panel::left("sidebar")
-            .exact_size(248.0)
+            .exact_size(280.0)
             .resizable(false)
             .show_separator_line(false)
             .frame(
@@ -264,49 +282,89 @@ impl eframe::App for OsSweepApp {
 
 impl OsSweepApp {
     fn draw_sidebar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let strings = self.t();
         egui::Panel::bottom("sidebar_footer")
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::NONE)
             .show(ui, |ui| {
-                if !self.scanning && self.report.is_some() && sidebar_link(ui, "↻  重新扫描").clicked() {
+                if !self.scanning
+                    && self.report.is_some()
+                    && sidebar_link(ui, &format!("↻  {}", strings.rescan)).clicked()
+                {
                     self.start_scan(ctx);
                 }
                 ui.add_space(6.0);
                 self.draw_disk_card(ui);
             });
 
+        let strings = self.t();
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
-            theme::rounded_gradient(ui.painter(), rect, 12.0, ACCENT_A, ACCENT_B);
-            theme::sparkle(ui.painter(), rect.center(), 13.0, Color32::WHITE);
+            if let Some(texture) = &self.app_icon {
+                ui.painter().image(
+                    texture.id(),
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                theme::rounded_gradient(ui.painter(), rect, 12.0, ACCENT_A, ACCENT_B);
+                theme::sparkle(ui.painter(), rect.center(), 13.0, Color32::WHITE);
+            }
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(2.0);
                 ui.label(RichText::new("OsSweep").size(18.0).strong().color(TEXT));
-                ui.label(RichText::new(platform_label()).size(12.0).color(TEXT_FAINT));
+                ui.label(
+                    RichText::new(strings.platform_label(sweep_core::current_platform()))
+                        .size(12.0)
+                        .color(TEXT_FAINT),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.draw_language_button(ui);
             });
         });
 
         ui.add_space(30.0);
-        section_label(ui, "清理");
+        section_label(ui, strings.clean_section);
         ui.spacing_mut().item_spacing.y = 4.0;
 
         let total = self.report.as_ref().map(|_| self.stats(None).total);
-        self.nav_item(ui, Nav::Overview, Glyph::Scan, "智能扫描", ACCENT_A, total);
+        self.nav_item(ui, Nav::Overview, Glyph::Scan, strings.smart_scan, ACCENT_A, total);
         self.nav_item(
             ui,
             Nav::Uninstall,
             Glyph::Uninstall,
-            "应用卸载",
+            strings.uninstall,
             Color32::from_rgb(45, 212, 191),
             None,
         );
         for category in CATEGORIES {
             let (glyph, color) = category_style(category);
             let size = self.report.as_ref().map(|_| self.stats(Some(category)).total);
-            self.nav_item(ui, Nav::Category(category), glyph, category.title(), color, size);
+            self.nav_item(
+                ui,
+                Nav::Category(category),
+                glyph,
+                strings.category_title(category),
+                color,
+                size,
+            );
+        }
+    }
+
+    fn draw_language_button(&mut self, ui: &mut Ui) {
+        let locale = self.locale;
+        let tip = format!("{} · {}", self.t().language, locale.native_name());
+        if language_icon_button(ui, &tip, |painter, rect| {
+            flags::draw_locale(painter, rect.shrink2(vec2(5.0, 6.0)), locale);
+        })
+        .clicked()
+        {
+            self.toggle_locale();
         }
     }
 
@@ -343,18 +401,26 @@ impl OsSweepApp {
             color,
             glyph,
         );
+        let size_text = size.map(format_bytes);
+        let size_width = size_text.as_ref().map_or(0.0, |text| {
+            painter
+                .layout_no_wrap(text.clone(), FontId::proportional(12.0), TEXT_FAINT)
+                .size()
+                .x
+        });
+        let label_width = (rect.width() - 48.0 - 12.0 - size_width - if size_text.is_some() { 8.0 } else { 0.0 }).max(24.0);
         painter.text(
             Pos2::new(rect.left() + 48.0, rect.center().y),
             Align2::LEFT_CENTER,
-            label,
+            fit_width(painter, label, FontId::proportional(14.0), label_width),
             FontId::proportional(14.0),
             if selected { TEXT } else { TEXT_DIM },
         );
-        if let Some(size) = size {
+        if let Some(size_text) = size_text {
             painter.text(
                 Pos2::new(rect.right() - 10.0, rect.center().y),
                 Align2::RIGHT_CENTER,
-                format_bytes(size),
+                size_text,
                 FontId::proportional(12.0),
                 TEXT_FAINT,
             );
@@ -369,6 +435,7 @@ impl OsSweepApp {
         let Some(disk) = &self.disk else {
             return;
         };
+        let strings = self.t();
         Frame::new()
             .fill(glass(10))
             .stroke(theme::border())
@@ -380,23 +447,28 @@ impl OsSweepApp {
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                     glyph::draw(ui.painter(), rect.center(), 7.5, TEXT_DIM, Glyph::Disk);
-                    ui.label(RichText::new("系统磁盘").size(13.0).color(TEXT_DIM));
+                    ui.label(RichText::new(strings.system_disk).size(13.0).color(TEXT_DIM));
                 });
                 ui.label(
-                    RichText::new(format!("{} 可用", format_bytes(disk.available_bytes)))
-                        .size(17.0)
-                        .strong()
-                        .color(TEXT),
+                    RichText::new(Strings::fill(
+                        strings.available,
+                        &[&format_bytes(disk.available_bytes)],
+                    ))
+                    .size(17.0)
+                    .strong()
+                    .color(TEXT),
                 );
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
                 let used = disk.used_bytes() as f32 / disk.total_bytes.max(1) as f32;
                 theme::progress_bar(ui.painter(), rect, used);
                 ui.label(
-                    RichText::new(format!(
-                        "已用 {} / 共 {}",
-                        format_bytes(disk.used_bytes()),
-                        format_bytes(disk.total_bytes)
+                    RichText::new(Strings::fill(
+                        strings.used_of_total,
+                        &[
+                            &format_bytes(disk.used_bytes()),
+                            &format_bytes(disk.total_bytes),
+                        ],
                     ))
                     .size(11.5)
                     .color(TEXT_FAINT),
@@ -415,33 +487,35 @@ impl OsSweepApp {
     }
 
     fn draw_welcome(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let strings = self.t();
         let top = ((ui.available_height() - 470.0) / 2.0).max(12.0);
         ui.vertical_centered(|ui| {
             ui.add_space(top);
-            ui.label(RichText::new("让你的电脑焕然一新").size(30.0).strong().color(TEXT));
+            ui.label(RichText::new(strings.welcome_title).size(30.0).strong().color(TEXT));
             ui.add_space(4.0);
             ui.label(
-                RichText::new("一键找出缓存、日志和开发者垃圾，预览后再安全清理。")
+                RichText::new(strings.welcome_subtitle)
                     .size(14.0)
                     .color(TEXT_DIM),
             );
             ui.add_space(34.0);
-            if scan_orb(ui, "扫描", None, false).clicked() {
+            if scan_orb(ui, strings.scan, None, false).clicked() {
                 self.start_scan(ctx);
             }
             ui.add_space(34.0);
             feature_chips(
                 ui,
                 &[
-                    (Glyph::Shield, "删除前逐项预览"),
-                    (Glyph::Undo, "默认移到废纸篓"),
-                    (Glyph::Bolt, "秒级完成扫描"),
+                    (Glyph::Shield, strings.feature_preview),
+                    (Glyph::Undo, strings.feature_trash),
+                    (Glyph::Bolt, strings.feature_fast),
                 ],
             );
         });
     }
 
     fn draw_scanning(&self, ui: &mut Ui) {
+        let strings = self.t();
         let top = ((ui.available_height() - 440.0) / 2.0).max(12.0);
         let fraction = if self.progress.rules_total == 0 {
             0.0
@@ -450,10 +524,13 @@ impl OsSweepApp {
         };
         ui.vertical_centered(|ui| {
             ui.add_space(top);
-            ui.label(RichText::new("正在扫描…").size(28.0).strong().color(TEXT));
+            ui.label(RichText::new(strings.scanning).size(28.0).strong().color(TEXT));
             ui.add_space(4.0);
             ui.label(
-                RichText::new(format!("已发现 {} 可回收空间", format_bytes(self.progress.bytes_found)))
+                RichText::new(Strings::fill(
+                    strings.found_reclaimable,
+                    &[&format_bytes(self.progress.bytes_found)],
+                ))
                     .size(14.0)
                     .color(TEXT_DIM),
             );
@@ -475,6 +552,7 @@ impl OsSweepApp {
     }
 
     fn draw_results(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let strings = self.t();
         let all = self.stats(None);
         let selected_count = self
             .report
@@ -485,12 +563,12 @@ impl OsSweepApp {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new("扫描完成，可回收").size(14.0).color(TEXT_DIM));
+                ui.label(RichText::new(strings.scan_done).size(14.0).color(TEXT_DIM));
                 ui.label(RichText::new(format_bytes(all.total)).size(46.0).strong().color(TEXT));
                 ui.label(
-                    RichText::new(format!(
-                        "共 {} 项，已默认勾选 {} 项安全内容",
-                        all.count, selected_count
+                    RichText::new(Strings::fill(
+                        strings.scan_summary,
+                        &[&all.count.to_string(), &selected_count.to_string()],
                     ))
                     .size(13.0)
                     .color(TEXT_FAINT),
@@ -498,15 +576,15 @@ impl OsSweepApp {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if self.cleaning {
-                    "清理中…".to_owned()
+                    strings.cleaning.to_owned()
                 } else {
-                    format!("清理 {}", format_bytes(all.selected))
+                    Strings::fill(strings.clean_size, &[&format_bytes(all.selected)])
                 };
                 let enabled = all.selected > 0 && !self.cleaning;
                 if primary_button(ui, &label, enabled).clicked() {
                     self.confirm_clean = true;
                 }
-                if ghost_button(ui, "重新扫描", !self.cleaning).clicked() {
+                if ghost_button(ui, strings.rescan, !self.cleaning).clicked() {
                     self.start_scan(ctx);
                 }
             });
@@ -516,10 +594,10 @@ impl OsSweepApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                section_label(ui, "分类");
+                section_label(ui, strings.categories);
                 self.draw_category_cards(ui);
                 ui.add_space(22.0);
-                section_label(ui, "占用最大的项目");
+                section_label(ui, strings.largest_items);
                 if let Some(report) = self.report.as_mut() {
                     for item in report.items.iter_mut().take(8) {
                         item_row(ui, item);
@@ -531,6 +609,7 @@ impl OsSweepApp {
 
     fn draw_category_cards(&mut self, ui: &mut Ui) {
         const COLUMNS: usize = 4;
+        let strings = self.t();
         let gap = 14.0;
         let width = (ui.available_width() - gap * (COLUMNS as f32 - 1.0)) / COLUMNS as f32;
         for row in CATEGORIES.chunks(COLUMNS) {
@@ -538,7 +617,7 @@ impl OsSweepApp {
                 ui.spacing_mut().item_spacing.x = gap;
                 for &category in row {
                     let stats = self.stats(Some(category));
-                    if category_card(ui, category, stats, width).clicked() {
+                    if category_card(ui, category, stats, width, strings).clicked() {
                         self.nav = Nav::Category(category);
                     }
                 }
@@ -548,6 +627,7 @@ impl OsSweepApp {
     }
 
     fn draw_category(&mut self, ui: &mut Ui, ctx: &egui::Context, category: Category) {
+        let strings = self.t();
         let (glyph, color) = category_style(category);
         let stats = self.stats(Some(category));
 
@@ -558,8 +638,17 @@ impl OsSweepApp {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.add_space(4.0);
-                ui.label(RichText::new(category.title()).size(24.0).strong().color(TEXT));
-                ui.label(RichText::new(category.hint()).size(13.0).color(TEXT_DIM));
+                ui.label(
+                    RichText::new(strings.category_title(category))
+                        .size(24.0)
+                        .strong()
+                        .color(TEXT),
+                );
+                ui.label(
+                    RichText::new(strings.category_hint(category))
+                        .size(13.0)
+                        .color(TEXT_DIM),
+                );
             });
             if self.report.is_some() && stats.count > 0 {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -570,7 +659,11 @@ impl OsSweepApp {
                             .filter(|item| item.category == category)
                             .all(|item| item.selected)
                     });
-                    let label = if all_selected { "全不选" } else { "全选" };
+                    let label = if all_selected {
+                        strings.select_none
+                    } else {
+                        strings.select_all
+                    };
                     if ghost_button(ui, label, true).clicked()
                         && let Some(report) = self.report.as_mut()
                     {
@@ -591,16 +684,21 @@ impl OsSweepApp {
         ui.add_space(20.0);
 
         if self.report.is_none() {
-            empty_state(ui, Glyph::Search, "还没有扫描结果", "先扫描一次，就能看到这个分类下的可回收内容。");
+            empty_state(ui, Glyph::Search, strings.no_scan_title, strings.no_scan_hint);
             ui.vertical_centered(|ui| {
-                if primary_button(ui, "开始扫描", !self.scanning).clicked() {
+                if primary_button(ui, strings.start_scan, !self.scanning).clicked() {
                     self.start_scan(ctx);
                 }
             });
             return;
         }
         if stats.count == 0 {
-            empty_state(ui, Glyph::Scan, "这里很干净", "这个分类下没有需要清理的内容。");
+            empty_state(
+                ui,
+                Glyph::Scan,
+                strings.category_empty_title,
+                strings.category_empty_hint,
+            );
             return;
         }
 
@@ -616,6 +714,7 @@ impl OsSweepApp {
     }
 
     fn draw_action_bar(&mut self, ui: &mut Ui) {
+        let strings = self.t();
         let all = self.stats(None);
         Frame::new()
             .fill(Color32::from_black_alpha(70))
@@ -627,7 +726,7 @@ impl OsSweepApp {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(RichText::new("已选择").size(12.0).color(TEXT_FAINT));
+                        ui.label(RichText::new(strings.selected).size(12.0).color(TEXT_FAINT));
                         ui.label(
                             RichText::new(format_bytes(all.selected))
                                 .size(18.0)
@@ -636,7 +735,11 @@ impl OsSweepApp {
                         );
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = if self.cleaning { "清理中…" } else { "清理所选" };
+                        let label = if self.cleaning {
+                            strings.cleaning
+                        } else {
+                            strings.clean_selected
+                        };
                         if primary_button(ui, label, all.selected > 0 && !self.cleaning).clicked() {
                             self.confirm_clean = true;
                         }
@@ -646,6 +749,7 @@ impl OsSweepApp {
     }
 
     fn draw_confirm(&mut self, ctx: &egui::Context) {
+        let strings = self.t();
         let selected = self.stats(None).selected;
         egui::Modal::new(egui::Id::unique("confirm_clean"))
             .backdrop_color(Color32::from_black_alpha(150))
@@ -663,11 +767,11 @@ impl OsSweepApp {
                     theme::gradient_circle(ui.painter(), rect.center(), 30.0, ACCENT_A, ACCENT_B);
                     theme::sparkle(ui.painter(), rect.center(), 16.0, Color32::WHITE);
                     ui.add_space(10.0);
-                    ui.label(RichText::new("确认清理").size(20.0).strong().color(TEXT));
+                    ui.label(RichText::new(strings.confirm_clean).size(20.0).strong().color(TEXT));
                     ui.add_space(2.0);
                     ui.label(RichText::new(format_bytes(selected)).size(34.0).strong().color(TEXT));
                     ui.label(
-                        RichText::new("清理的内容会移到废纸篓，可随时恢复")
+                        RichText::new(strings.confirm_clean_hint)
                             .size(13.0)
                             .color(TEXT_DIM),
                     );
@@ -675,11 +779,11 @@ impl OsSweepApp {
                 });
                 ui.columns(2, |columns| {
                     columns[0].with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ghost_button(ui, "取消", true).clicked() {
+                        if ghost_button(ui, strings.cancel, true).clicked() {
                             self.confirm_clean = false;
                         }
                     });
-                    if primary_button(&mut columns[1], "确认清理", true).clicked() {
+                    if primary_button(&mut columns[1], strings.confirm_clean, true).clicked() {
                         self.start_clean(ctx);
                     }
                 });
@@ -696,7 +800,7 @@ impl OsSweepApp {
         }
         ctx.request_repaint();
         egui::Area::new(egui::Id::unique("toast"))
-            .anchor(Align2::CENTER_BOTTOM, vec2(124.0, -32.0))
+            .anchor(Align2::CENTER_BOTTOM, vec2(140.0, -32.0))
             .order(egui::Order::Foreground)
             .interactable(false)
             .show(ctx, |ui| {
@@ -773,13 +877,23 @@ fn scan_orb(ui: &mut Ui, label: &str, progress: Option<f32>, spinning: bool) -> 
 }
 
 fn feature_chips(ui: &mut Ui, chips: &[(Glyph, &str)]) {
-    let chip_width = 168.0;
     let gap = 12.0;
-    let total = chips.len() as f32 * chip_width + (chips.len() as f32 - 1.0) * gap;
+    let font = FontId::proportional(13.0);
+    let widths: Vec<f32> = chips
+        .iter()
+        .map(|(_, text)| {
+            ui.painter()
+                .layout_no_wrap((*text).to_owned(), font.clone(), TEXT_DIM)
+                .size()
+                .x
+                + 54.0
+        })
+        .collect();
+    let total = widths.iter().sum::<f32>() + (chips.len() as f32 - 1.0) * gap;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
     let painter = ui.painter();
     let mut left = row.center().x - total / 2.0;
-    for (glyph, text) in chips {
+    for ((glyph, text), chip_width) in chips.iter().zip(widths) {
         let rect = Rect::from_min_size(Pos2::new(left, row.top()), vec2(chip_width, 40.0));
         painter.rect_filled(rect, CornerRadius::same(20), glass(12));
         painter.rect_stroke(rect, CornerRadius::same(20), theme::border(), StrokeKind::Inside);
@@ -793,15 +907,21 @@ fn feature_chips(ui: &mut Ui, chips: &[(Glyph, &str)]) {
         painter.text(
             Pos2::new(rect.left() + 42.0, rect.center().y),
             Align2::LEFT_CENTER,
-            text,
-            FontId::proportional(13.0),
+            *text,
+            font.clone(),
             TEXT_DIM,
         );
         left += chip_width + gap;
     }
 }
 
-fn category_card(ui: &mut Ui, category: Category, stats: CategoryStats, width: f32) -> egui::Response {
+fn category_card(
+    ui: &mut Ui,
+    category: Category,
+    stats: CategoryStats,
+    width: f32,
+    strings: &Strings,
+) -> egui::Response {
     let (glyph, color) = category_style(category);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 118.0), Sense::click());
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
@@ -824,14 +944,14 @@ fn category_card(ui: &mut Ui, category: Category, stats: CategoryStats, width: f
     painter.text(
         Pos2::new(rect.right() - 16.0, rect.top() + 34.0),
         Align2::RIGHT_CENTER,
-        format!("{} 项", stats.count),
+        Strings::fill(strings.item_count, &[&stats.count.to_string()]),
         FontId::proportional(12.0),
         TEXT_FAINT,
     );
     painter.text(
         Pos2::new(rect.left() + 16.0, rect.top() + 72.0),
         Align2::LEFT_CENTER,
-        category.title(),
+        strings.category_title(category),
         FontId::proportional(14.0),
         TEXT_DIM,
     );
@@ -908,6 +1028,25 @@ fn section_label(ui: &mut Ui, text: &str) {
     ui.add_space(2.0);
 }
 
+fn language_icon_button(
+    ui: &mut Ui,
+    tip: &str,
+    paint: impl FnOnce(&egui::Painter, Rect),
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(32.0, 28.0), Sense::click());
+    let hover = ui.ctx().animate_bool(response.id, response.hovered());
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(8),
+        glass(10 + (14.0 * hover) as u8),
+    );
+    paint(painter, rect);
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tip)
+}
+
 fn sidebar_link(ui: &mut Ui, text: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
@@ -945,6 +1084,22 @@ fn shorten_home(path: &str) -> String {
     }
 }
 
+fn fit_width(painter: &egui::Painter, text: &str, font: FontId, max_width: f32) -> String {
+    if painter.layout_no_wrap(text.to_owned(), font.clone(), TEXT).size().x <= max_width {
+        return text.to_owned();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while chars.len() > 1 {
+        chars.pop();
+        let mut candidate: String = chars.iter().collect();
+        candidate.push('…');
+        if painter.layout_no_wrap(candidate.clone(), font.clone(), TEXT).size().x <= max_width {
+            return candidate;
+        }
+    }
+    "…".to_owned()
+}
+
 fn ellipsize(text: &str, max_chars: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= max_chars || max_chars < 8 {
@@ -958,10 +1113,3 @@ fn ellipsize(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn platform_label() -> &'static str {
-    match sweep_core::current_platform() {
-        sweep_core::PlatformKind::MacOs => "macOS 清理工具",
-        sweep_core::PlatformKind::Linux => "Linux 清理工具",
-        sweep_core::PlatformKind::Other => "跨平台清理工具",
-    }
-}

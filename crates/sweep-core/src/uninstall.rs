@@ -48,24 +48,6 @@ pub enum AppFileKind {
     Hidden,
 }
 
-impl AppFileKind {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Bundle => "应用本体",
-            Self::Support => "应用支持文件",
-            Self::Cache => "缓存",
-            Self::Preferences => "偏好设置",
-            Self::Logs => "日志",
-            Self::Container => "沙盒容器",
-            Self::SavedState => "窗口状态",
-            Self::WebData => "网页数据",
-            Self::LaunchItem => "启动项",
-            Self::Config => "配置文件",
-            Self::Hidden => "隐藏目录",
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct AppFile {
     pub kind: AppFileKind,

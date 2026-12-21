@@ -1,11 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#f454a0"/>
-      <stop offset="1" stop-color="#7858ff"/>
+    <linearGradient id="bg" x1="40" y1="0" x2="216" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3fe0c5"/>
+      <stop offset="1" stop-color="#1b7fe0"/>
     </linearGradient>
+    <radialGradient id="glow" cx="0.3" cy="0.15" r="0.8">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="disk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d9e3f5"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e9a64a"/>
+      <stop offset="0.5" stop-color="#ffd58a"/>
+      <stop offset="1" stop-color="#d98d2e"/>
+    </linearGradient>
+    <linearGradient id="straw" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe9a8"/>
+      <stop offset="1" stop-color="#f2c15a"/>
+    </linearGradient>
+    <clipPath id="diskclip"><circle cx="112" cy="136" r="76"/></clipPath>
   </defs>
-  <rect width="64" height="64" rx="14" fill="url(#g)"/>
-  <polygon fill="#fff" points="32,12 35.1,28.9 52,32 35.1,35.1 32,52 28.9,35.1 12,32 28.9,28.9"/>
-  <polygon fill="#fff" points="46,14 47.3,18.7 52,20 47.3,21.3 46,26 44.7,21.3 40,20 44.7,18.7"/>
+
+  <rect width="256" height="256" rx="58" fill="url(#bg)"/>
+  <rect width="256" height="256" rx="58" fill="url(#glow)"/>
+
+  <!-- disk -->
+  <ellipse cx="112" cy="150" rx="76" ry="70" fill="#000" opacity="0.18"/>
+  <circle cx="112" cy="136" r="76" fill="url(#disk)"/>
+  <g clip-path="url(#diskclip)">
+    <path d="M112 136 L112 60 A76 76 0 0 1 178 98 Z" fill="#fff" opacity="0.55"/>
+    <path d="M112 136 L112 212 A76 76 0 0 1 46 174 Z" fill="#b9c9e6" opacity="0.28"/>
+  </g>
+  <circle cx="112" cy="136" r="60" fill="none" stroke="#c3dcef" stroke-width="2" opacity="0.8"/>
+  <circle cx="112" cy="136" r="48" fill="none" stroke="#c3dcef" stroke-width="2" opacity="0.8"/>
+  <circle cx="112" cy="136" r="36" fill="none" stroke="#c3dcef" stroke-width="2" opacity="0.8"/>
+  <circle cx="112" cy="136" r="22" fill="#1b8fe0"/>
+  <circle cx="112" cy="136" r="9" fill="#fff"/>
+  <circle cx="112" cy="136" r="3.5" fill="#1b8fe0"/>
+
+  <!-- broom -->
+  <g transform="translate(168 168) rotate(42)">
+    <rect x="-7" y="-112" width="14" height="94" rx="7" fill="url(#wood)"/>
+    <path d="M-17 -22h34l4 12h-42z" fill="#8a6a3a" opacity="0.95"/>
+    <path d="M-21 -12h42l6 8c4 14 7 36 7 50 0 6-4 9-10 9h-48c-6 0-10-3-10-9 0-14 3-36 7-50z" fill="url(#straw)"/>
+    <path d="M-12 -2v50M-4 -2v52M4 -2v52M12 -2v50" stroke="#d29a35" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+  </g>
+
+  <!-- sparkles -->
+  <path d="M206 58l4 11 11 4-11 4-4 11-4-11-11-4 11-4z" fill="#fff"/>
+  <path d="M60 52l2.5 6.5 6.5 2.5-6.5 2.5-2.5 6.5-2.5-6.5-6.5-2.5 6.5-2.5z" fill="#fff" opacity="0.85"/>
 </svg>

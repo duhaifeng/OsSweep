@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""把 OsSweep 图标做成 macOS 图标：图案缩到画布的 80%，底色透明。"""
+"""把 OsSweep 图标做成 macOS 图标：图案缩到画布的 83%，底色透明。"""
 
 import struct
 import sys
 import zlib
+
+# 要和 crates/sweep-gui/src/app_icon.rs 里的 DOCK_ICON_SCALE 一致。
+ICON_SCALE = 0.83
 
 
 def read_png(path):
@@ -210,7 +213,7 @@ def main():
     width, height, rows = read_png(sys.argv[1])
     FILL = sample_fill(rows, width, height)
     clear_background(rows, width, height)
-    rows = shrink(rows, width, height, 0.8)
+    rows = shrink(rows, width, height, ICON_SCALE)
     write_png(sys.argv[2], width, height, rows)
 
 

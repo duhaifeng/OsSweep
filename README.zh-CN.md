@@ -11,6 +11,8 @@
 
 不带参数时，`ossweep` 打开图形界面。同一个程序也可以在终端里扫描，或分析某个应用。
 
+界面首次启动时跟随系统语言，目前支持英文和简体中文。OsSweep 图标右侧的国旗按钮显示当前语言，点击即可切换，选择会被记住。`--lang en` 或 `--lang zh-Hans` 可以覆盖当次运行的语言。
+
 ## 功能
 
 - 磁盘可用空间总览
@@ -63,6 +65,7 @@ cargo run -p sweep-gui -- --scan
 ossweep --scan
 ossweep --analyze
 ossweep --analyze "应用名"
+ossweep --lang zh-Hans --scan
 ```
 
 `--scan` 打印体积最大的若干项和合计大小。`--analyze` 列出已安装应用；带上名称时，打印该应用的本体和残留文件，以及默认会勾选哪些项。

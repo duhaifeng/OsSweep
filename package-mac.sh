@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 在 macOS 上把 OsSweep 打成 .app，并压缩成 zip。
-# 图标使用 assets/ossweep.svg，和 deb 包是同一张粉紫渐变星芒图。
+# 图标使用 assets/ossweep.svg，和 deb 包是同一张磁盘加扫帚图。
 # 用法：./package-mac.sh
 # 产物：dist/OsSweep.app
 #       dist/OsSweep_<版本>_macos_<架构>.zip
@@ -89,7 +89,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
-  <string>zh_CN</string>
+  <string>en</string>
   <key>CFBundleDisplayName</key>
   <string>OsSweep</string>
   <key>CFBundleExecutable</key>

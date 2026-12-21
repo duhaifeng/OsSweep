@@ -4,6 +4,7 @@ use super::{
     OsSweepApp, Nav, empty_state, ellipsize, section_label, shorten_home,
 };
 use crate::glyph::Glyph;
+use crate::i18n::Strings;
 use crate::icons::IconCache;
 use crate::theme::{
     self, ACCENT_A, ACCENT_B, TEXT, TEXT_DIM, TEXT_FAINT, WARNING, ghost_button, glass,
@@ -120,7 +121,7 @@ impl UninstallState {
     }
 
     /// 处理后台事件；有需要提示用户的结果时返回提示文案。
-    pub(super) fn poll(&mut self, ctx: &egui::Context) -> Option<String> {
+    pub(super) fn poll(&mut self, ctx: &egui::Context, strings: &Strings) -> Option<String> {
         let mut message = None;
         let mut reload = false;
         while let Some(event) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -139,11 +140,14 @@ impl UninstallState {
                     self.analysis = None;
                     reload = true;
                     message = Some(if report.failed == 0 {
-                        format!("已卸载 {name}，释放 {}", format_bytes(report.bytes))
+                        Strings::fill(
+                            strings.uninstalled,
+                            &[&name, &format_bytes(report.bytes)],
+                        )
                     } else {
-                        format!(
-                            "{name} 已部分卸载，{} 项未能移除（可能需要管理员权限）",
-                            report.failed
+                        Strings::fill(
+                            strings.uninstalled_partial,
+                            &[&name, &report.failed.to_string()],
                         )
                     });
                 }
@@ -186,15 +190,16 @@ impl OsSweepApp {
     }
 
     fn draw_app_list(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let strings = self.t();
         let state = &mut self.uninstall;
-        ui.label(RichText::new("应用卸载").size(24.0).strong().color(TEXT));
+        ui.label(RichText::new(strings.uninstall).size(24.0).strong().color(TEXT));
         ui.add_space(2.0);
         let count = state.apps.as_ref().map_or(0, Vec::len);
         ui.label(
             RichText::new(if state.loading && count == 0 {
-                "正在读取已安装的应用…".to_owned()
+                strings.loading_apps.to_owned()
             } else {
-                format!("已安装 {count} 个应用")
+                Strings::fill(strings.installed_apps, &[&count.to_string()])
             })
             .size(13.0)
             .color(TEXT_DIM),
@@ -203,12 +208,12 @@ impl OsSweepApp {
 
         ui.add(
             egui::TextEdit::singleline(&mut state.search)
-                .hint_text("搜索应用")
+                .hint_text(strings.search_apps)
                 .margin(Margin::symmetric(14, 10))
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(10.0);
-        sort_switch(ui, &mut state.sort);
+        sort_switch(ui, &mut state.sort, strings);
         ui.add_space(8.0);
 
         let needle = state.search.trim().to_lowercase();
@@ -264,6 +269,7 @@ impl OsSweepApp {
     }
 
     fn draw_app_detail(&mut self, ui: &mut Ui) {
+        let strings = self.t();
         let state = &mut self.uninstall;
 
         if let Some(path) = &state.analyzing {
@@ -275,7 +281,11 @@ impl OsSweepApp {
                 ui.add_space(ui.available_height() / 2.0 - 50.0);
                 ui.add(egui::Spinner::new().size(32.0));
                 ui.add_space(12.0);
-                ui.label(RichText::new(format!("正在分析 {name} 的残留数据…")).size(14.0).color(TEXT_DIM));
+                ui.label(
+                    RichText::new(Strings::fill(strings.analyzing_app, &[&name]))
+                        .size(14.0)
+                        .color(TEXT_DIM),
+                );
             });
             return;
         }
@@ -289,8 +299,8 @@ impl OsSweepApp {
             empty_state(
                 ui,
                 Glyph::Uninstall,
-                "选择一个应用",
-                "在左侧选择应用，查看它的本体和散落在系统里的残留数据。",
+                strings.pick_app_title,
+                strings.pick_app_hint,
             );
             return;
         };
@@ -332,7 +342,16 @@ impl OsSweepApp {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if !analysis.files.is_empty()
-                    && ghost_button(ui, if all_selected { "全不选" } else { "全选" }, true).clicked()
+                    && ghost_button(
+                        ui,
+                        if all_selected {
+                            strings.select_none
+                        } else {
+                            strings.select_all
+                        },
+                        true,
+                    )
+                    .clicked()
                 {
                     for file in &mut analysis.files {
                         file.selected = !all_selected;
@@ -351,7 +370,7 @@ impl OsSweepApp {
                 painter.text(
                     Pos2::new(rect.right(), rect.top() + 40.0),
                     Align2::RIGHT_CENTER,
-                    "合计占用",
+                    strings.total_usage,
                     FontId::proportional(12.0),
                     TEXT_FAINT,
                 );
@@ -368,7 +387,7 @@ impl OsSweepApp {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
-                        RichText::new("⚠ 这个应用正在运行，请先退出，再回来卸载。")
+                        RichText::new(format!("⚠ {}", strings.app_running))
                             .size(13.0)
                             .color(WARNING),
                     );
@@ -378,7 +397,7 @@ impl OsSweepApp {
 
         if !analysis.app.removable {
             ui.label(
-                RichText::new("这是系统软件包，应用本体请用包管理器卸载（如 apt、dnf）；这里只会清理它的用户数据。")
+                RichText::new(strings.system_package_hint)
                     .size(12.5)
                     .color(TEXT_FAINT),
             );
@@ -386,7 +405,12 @@ impl OsSweepApp {
         }
 
         if analysis.files.is_empty() {
-            empty_state(ui, Glyph::Scan, "没有找到相关文件", "这个应用没有可清理的内容。");
+            empty_state(
+                ui,
+                Glyph::Scan,
+                strings.no_app_files_title,
+                strings.no_app_files_hint,
+            );
             return;
         }
 
@@ -397,23 +421,24 @@ impl OsSweepApp {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 let exact_count = analysis.files.iter().filter(|f| f.exact).count();
                 if exact_count > 0 {
-                    section_label(ui, "确定属于此应用");
+                    section_label(ui, strings.exact_matches);
                 }
                 for file in analysis.files.iter_mut().filter(|f| f.exact) {
-                    file_row(ui, file);
+                    file_row(ui, file, strings);
                 }
                 if exact_count < analysis.files.len() {
                     ui.add_space(14.0);
-                    section_label(ui, "可能相关（按名称匹配，默认不勾选，请确认后再选）");
+                    section_label(ui, strings.name_matches);
                 }
                 for file in analysis.files.iter_mut().filter(|f| !f.exact) {
-                    file_row(ui, file);
+                    file_row(ui, file, strings);
                 }
                 ui.add_space(12.0);
             });
     }
 
     pub(super) fn draw_uninstall_bar(&mut self, ui: &mut Ui) {
+        let strings = self.t();
         let selected = self.uninstall.selected_bytes();
         let enabled = self.uninstall.can_uninstall();
         let busy = self.uninstall.busy;
@@ -427,11 +452,15 @@ impl OsSweepApp {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(RichText::new("已选择").size(12.0).color(TEXT_FAINT));
+                        ui.label(RichText::new(strings.selected).size(12.0).color(TEXT_FAINT));
                         ui.label(RichText::new(format_bytes(selected)).size(18.0).strong().color(TEXT));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = if busy { "卸载中…" } else { "卸载所选" };
+                        let label = if busy {
+                            strings.uninstalling
+                        } else {
+                            strings.uninstall_selected
+                        };
                         if primary_button(ui, label, enabled).clicked() {
                             self.uninstall.confirm = true;
                         }
@@ -445,6 +474,7 @@ impl OsSweepApp {
     }
 
     pub(super) fn draw_confirm_uninstall(&mut self, ctx: &egui::Context) {
+        let strings = self.t();
         let Some(analysis) = &self.uninstall.analysis else {
             self.uninstall.confirm = false;
             return;
@@ -470,18 +500,26 @@ impl OsSweepApp {
                     theme::gradient_circle(ui.painter(), rect.center(), 30.0, ACCENT_A, ACCENT_B);
                     theme::sparkle(ui.painter(), rect.center(), 16.0, Color32::WHITE);
                     ui.add_space(10.0);
-                    ui.label(RichText::new(format!("卸载 {name}")).size(20.0).strong().color(TEXT));
+                    ui.label(
+                        RichText::new(Strings::fill(strings.uninstall_named, &[&name]))
+                            .size(20.0)
+                            .strong()
+                            .color(TEXT),
+                    );
                     ui.add_space(2.0);
                     ui.label(RichText::new(format_bytes(selected)).size(34.0).strong().color(TEXT));
                     ui.label(
-                        RichText::new(format!("共 {count} 项，会移到废纸篓，可随时恢复"))
+                        RichText::new(Strings::fill(
+                            strings.uninstall_confirm_hint,
+                            &[&count.to_string()],
+                        ))
                             .size(13.0)
                             .color(TEXT_DIM),
                     );
                     if has_system {
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("⚠ 包含系统级文件，可能因权限不足而无法移除")
+                            RichText::new(format!("⚠ {}", strings.uninstall_system_warning))
                                 .size(13.0)
                                 .color(WARNING),
                         );
@@ -490,11 +528,11 @@ impl OsSweepApp {
                 });
                 ui.columns(2, |columns| {
                     columns[0].with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ghost_button(ui, "取消", true).clicked() {
+                        if ghost_button(ui, strings.cancel, true).clicked() {
                             self.uninstall.confirm = false;
                         }
                     });
-                    if primary_button(&mut columns[1], "确认卸载", true).clicked() {
+                    if primary_button(&mut columns[1], strings.confirm_uninstall, true).clicked() {
                         self.uninstall.start_uninstall(ctx);
                     }
                 });
@@ -515,11 +553,14 @@ fn initial_of(name: &str) -> String {
 }
 
 /// 名称 / 大小 分段切换。
-fn sort_switch(ui: &mut Ui, sort: &mut SortKey) {
+fn sort_switch(ui: &mut Ui, sort: &mut SortKey, strings: &Strings) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(9), glass(8));
     let half = rect.width() / 2.0;
-    for (index, (key, label)) in [(SortKey::Name, "按名称"), (SortKey::Size, "按大小")]
+    for (index, (key, label)) in [
+        (SortKey::Name, strings.sort_by_name),
+        (SortKey::Size, strings.sort_by_size),
+    ]
         .into_iter()
         .enumerate()
     {
@@ -616,7 +657,7 @@ fn app_row(
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn file_row(ui: &mut Ui, file: &mut AppFile) {
+fn file_row(ui: &mut Ui, file: &mut AppFile, strings: &Strings) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::click());
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
     let painter = ui.painter();
@@ -626,13 +667,20 @@ fn file_row(ui: &mut Ui, file: &mut AppFile) {
     theme::check_box(painter, check, file.selected);
 
     let tag = if file.system_level {
-        Some("需管理员")
+        Some(strings.needs_admin)
     } else if !file.exact {
-        Some("名称匹配")
+        Some(strings.name_match)
     } else {
         None
     };
-    let right_reserved = 110.0 + if tag.is_some() { 84.0 } else { 0.0 };
+    let tag_width = tag.map_or(0.0, |text| {
+        painter
+            .layout_no_wrap(text.to_owned(), FontId::proportional(11.0), WARNING)
+            .size()
+            .x
+            + 16.0
+    });
+    let right_reserved = 110.0 + if tag.is_some() { tag_width + 16.0 } else { 0.0 };
     let text_left = rect.left() + 54.0;
     let text_width = rect.width() - 54.0 - right_reserved;
 
@@ -648,7 +696,11 @@ fn file_row(ui: &mut Ui, file: &mut AppFile) {
         FontId::proportional(14.0),
         TEXT,
     );
-    let sub = format!("{} · {}", file.kind.title(), shorten_home(&file.path.display().to_string()));
+    let sub = format!(
+        "{} · {}",
+        strings.file_kind(file.kind),
+        shorten_home(&file.path.display().to_string())
+    );
     painter.text(
         Pos2::new(text_left, rect.top() + 42.0),
         Align2::LEFT_CENTER,
@@ -666,8 +718,8 @@ fn file_row(ui: &mut Ui, file: &mut AppFile) {
     );
     if let Some(tag) = tag {
         let pill = Rect::from_center_size(
-            Pos2::new(rect.right() - 18.0 - 70.0 - 40.0, rect.center().y),
-            vec2(68.0, 22.0),
+            Pos2::new(rect.right() - 18.0 - 70.0 - tag_width / 2.0, rect.center().y),
+            vec2(tag_width, 22.0),
         );
         painter.rect_filled(pill, CornerRadius::same(11), WARNING.gamma_multiply(0.16));
         painter.text(

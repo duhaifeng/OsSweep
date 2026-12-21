@@ -39,10 +39,10 @@ pub fn clean_items(items: &[ScanItem]) -> CleanReport {
 
 pub(crate) fn clean_path(path: &Path, mode: CleanMode) -> Result<(), String> {
     if is_protected_path(path) {
-        return Err("受保护路径，已跳过".into());
+        return Err("protected path, skipped".into());
     }
     if !path.exists() {
-        return Err("路径不存在".into());
+        return Err("path does not exist".into());
     }
 
     match mode {
