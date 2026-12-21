@@ -89,7 +89,10 @@ fn print_analysis(strings: &Strings, query: Option<&str>) {
     };
 
     let needle = query.to_lowercase();
-    let Some(app) = apps.iter().find(|app| app.name.to_lowercase().contains(&needle)) else {
+    let Some(app) = apps
+        .iter()
+        .find(|app| app.name.to_lowercase().contains(&needle))
+    else {
         println!("{}", Strings::fill(strings.cli_app_not_found, &[query]));
         return;
     };
@@ -113,7 +116,11 @@ fn print_analysis(strings: &Strings, query: Option<&str>) {
             sweep_core::format_bytes(file.bytes),
             strings.file_kind(file.kind),
             file.path.display(),
-            if file.exact { "" } else { strings.cli_name_match }
+            if file.exact {
+                ""
+            } else {
+                strings.cli_name_match
+            }
         );
     }
 }

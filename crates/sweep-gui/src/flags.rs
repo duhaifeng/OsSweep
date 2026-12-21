@@ -32,7 +32,10 @@ fn draw_china(painter: &Painter, rect: Rect) {
     let star = |x: f32, y: f32, radius: f32, rotation: f32| {
         five_point_star(
             painter,
-            pos2(rect.left() + rect.width() * x, rect.top() + rect.height() * y),
+            pos2(
+                rect.left() + rect.width() * x,
+                rect.top() + rect.height() * y,
+            ),
             rect.height() * radius,
             rotation,
             CN_YELLOW,
@@ -80,8 +83,8 @@ fn five_point_star(painter: &Painter, center: Pos2, radius: f32, rotation: f32, 
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(center, color);
     for step in 0..10 {
-        let angle = rotation - std::f32::consts::FRAC_PI_2
-            + step as f32 * std::f32::consts::PI / 5.0;
+        let angle =
+            rotation - std::f32::consts::FRAC_PI_2 + step as f32 * std::f32::consts::PI / 5.0;
         let r = if step % 2 == 0 { radius } else { radius * 0.38 };
         mesh.colored_vertex(center + Vec2::angled(angle) * r, color);
     }

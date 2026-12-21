@@ -8,7 +8,7 @@
 use crate::clean::{CleanMode, CleanReport, clean_path};
 use crate::platform::{PlatformKind, current_platform};
 use crate::scan::path_size;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -27,10 +27,38 @@ pub struct InstalledApp {
     pub bytes: u64,
     /// 本体 + 全部残留数据的合计占用（与 CleanMyMac 等工具的口径一致）。
     pub total_bytes: u64,
-    /// 应用本体是否允许由本工具移除（Linux 系统包需要用包管理器卸载）。
+    /// 应用本体的路径能否直接删除。Linux 上由包管理器安装的应用为 false，改走 `package`。
     pub removable: bool,
+    /// Linux 上由 apt、flatpak 或 snap 安装时的卸载信息。
+    pub package: Option<InstalledPackage>,
     /// macOS 上是 `.icns` 文件；Linux 上是 `.desktop` 里的 `Icon=`（绝对路径或图标名）。
     pub icon: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageSource {
+    Apt,
+    Flatpak { user: bool },
+    Snap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledPackage {
+    pub source: PackageSource,
+    pub name: String,
+}
+
+impl InstalledPackage {
+    pub fn command_label(&self) -> String {
+        match self.source {
+            PackageSource::Apt => format!("apt remove {}", self.name),
+            PackageSource::Snap => format!("snap remove {}", self.name),
+            PackageSource::Flatpak { user: false } => format!("flatpak uninstall {}", self.name),
+            PackageSource::Flatpak { user: true } => {
+                format!("flatpak uninstall --user {}", self.name)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +130,9 @@ fn fill_totals(apps: &mut [InstalledApp]) {
         return;
     }
     let snapshot = apps.to_vec();
-    let threads = thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    let threads = thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(8);
     let chunk = apps.len().div_ceil(threads).max(1);
     thread::scope(|scope| {
         for part in apps.chunks_mut(chunk) {
@@ -174,6 +204,7 @@ fn read_macos_app(path: &Path) -> Option<InstalledApp> {
         bytes: 0,
         total_bytes: 0,
         removable: true,
+        package: None,
         icon: macos_icon_path(path, info.as_ref()),
     })
 }
@@ -217,11 +248,7 @@ fn lproj_candidates(language: &str) -> Vec<String> {
 }
 
 fn language_base(tag: &str) -> String {
-    let base = tag
-        .split(['-', '_'])
-        .next()
-        .unwrap_or(tag)
-        .to_lowercase();
+    let base = tag.split(['-', '_']).next().unwrap_or(tag).to_lowercase();
     if base == "english" { "en".into() } else { base }
 }
 
@@ -281,7 +308,14 @@ fn read_strings_value(file: &Path, key: &str) -> Option<String> {
     text.lines().find_map(|line| {
         let (left, right) = line.split_once('=')?;
         (left.trim().trim_matches('"') == key)
-            .then(|| right.trim().trim_end_matches(';').trim().trim_matches('"').to_owned())
+            .then(|| {
+                right
+                    .trim()
+                    .trim_end_matches(';')
+                    .trim()
+                    .trim_matches('"')
+                    .to_owned()
+            })
             .filter(|value| !value.is_empty())
     })
 }
@@ -308,7 +342,10 @@ fn macos_icon_path(app: &Path, info: Option<&plist::Dictionary>) -> Option<PathB
         .ok()?
         .flatten()
         .map(|entry| entry.path())
-        .find(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("icns")))
+        .find(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("icns"))
+        })
 }
 
 fn list_desktop_apps() -> Vec<InstalledApp> {
@@ -317,6 +354,7 @@ fn list_desktop_apps() -> Vec<InstalledApp> {
         PathBuf::from("/usr/share/applications"),
         PathBuf::from("/usr/local/share/applications"),
         PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+        PathBuf::from("/var/lib/snapd/desktop/applications"),
     ];
     if let Some(home) = &home {
         dirs.push(home.join(".local/share/applications"));
@@ -342,6 +380,7 @@ fn list_desktop_apps() -> Vec<InstalledApp> {
             }
         }
     }
+    attach_apt_packages(&mut apps);
     apps
 }
 
@@ -349,6 +388,8 @@ fn read_desktop_entry(path: &Path, home: Option<&Path>) -> Option<InstalledApp> 
     let text = fs::read_to_string(path).ok()?;
     let mut name = None;
     let mut icon = None;
+    let mut snap = None;
+    let mut flatpak = None;
     let mut is_app = false;
     let mut hidden = false;
     let mut in_entry = false;
@@ -364,7 +405,13 @@ fn read_desktop_entry(path: &Path, home: Option<&Path>) -> Option<InstalledApp> 
         if let Some(value) = line.strip_prefix("Name=") {
             name.get_or_insert_with(|| value.trim().to_owned());
         } else if let Some(value) = line.strip_prefix("Icon=") {
-            icon = Some(value.trim()).filter(|v| !v.is_empty()).map(PathBuf::from);
+            icon = Some(value.trim())
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+        } else if let Some(value) = line.strip_prefix("X-SnapInstanceName=") {
+            snap = Some(value.trim().to_owned()).filter(|value| !value.is_empty());
+        } else if let Some(value) = line.strip_prefix("X-Flatpak=") {
+            flatpak = Some(value.trim().to_owned()).filter(|value| !value.is_empty());
         } else if line == "Type=Application" {
             is_app = true;
         } else if line == "NoDisplay=true" || line == "Hidden=true" {
@@ -376,16 +423,185 @@ fn read_desktop_entry(path: &Path, home: Option<&Path>) -> Option<InstalledApp> 
         return None;
     }
     let id = path.file_stem()?.to_string_lossy().into_owned();
+    let package = if let Some(name) = snap.filter(|name| valid_package_name(name)) {
+        Some(InstalledPackage {
+            source: PackageSource::Snap,
+            name,
+        })
+    } else if is_flatpak_export(path) {
+        let name = flatpak
+            .filter(|name| valid_package_name(name))
+            .or_else(|| valid_package_name(&id).then(|| id.clone()));
+        name.map(|name| InstalledPackage {
+            source: PackageSource::Flatpak {
+                user: home.is_some_and(|home| path.starts_with(home)),
+            },
+            name,
+        })
+    } else {
+        None
+    };
     Some(InstalledApp {
-        name: name.filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone()),
+        name: name
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| id.clone()),
         id: Some(id),
         version: None,
         path: path.to_owned(),
         bytes: 0,
         total_bytes: 0,
-        removable: home.is_some_and(|home| path.starts_with(home)),
+        removable: package.is_none() && home.is_some_and(|home| path.starts_with(home)),
+        package,
         icon,
     })
+}
+
+fn is_flatpak_export(path: &Path) -> bool {
+    path.to_string_lossy()
+        .contains("/flatpak/exports/share/applications/")
+}
+
+fn valid_package_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '+' | '-' | '_'))
+}
+
+/// 给还没有包信息、且由 dpkg 登记的应用补上 apt 包名。Essential / required 包不自动卸载。
+fn attach_apt_packages(apps: &mut [InstalledApp]) {
+    let paths: Vec<PathBuf> = apps
+        .iter()
+        .filter(|app| app.package.is_none())
+        .map(|app| app.path.clone())
+        .filter(|path| path.starts_with("/usr") || path.starts_with("/opt"))
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    let owners = apt_owners(&paths);
+    let mut names: Vec<String> = owners.values().cloned().collect();
+    names.sort();
+    names.dedup();
+    let protected = protected_apt_packages(&names);
+    for app in apps.iter_mut() {
+        let Some(name) = owners.get(&app.path) else {
+            continue;
+        };
+        if protected.contains(name) {
+            continue;
+        }
+        app.package = Some(InstalledPackage {
+            source: PackageSource::Apt,
+            name: name.clone(),
+        });
+    }
+}
+
+fn apt_owners(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
+    let mut owners = HashMap::new();
+    for chunk in paths.chunks(200) {
+        let mut command = std::process::Command::new("dpkg-query");
+        command.arg("-S");
+        command.args(chunk);
+        let Ok(output) = command.output() else {
+            continue;
+        };
+        owners.extend(parse_dpkg_search(&String::from_utf8_lossy(&output.stdout)));
+    }
+    owners
+}
+
+fn parse_dpkg_search(stdout: &str) -> HashMap<PathBuf, String> {
+    let mut owners = HashMap::new();
+    for line in stdout.lines() {
+        let Some((package, path)) = line.split_once(": ") else {
+            continue;
+        };
+        let package = package.trim();
+        let path = PathBuf::from(path.trim());
+        if package.contains([',', ' ']) || !path.is_absolute() || !valid_package_name(package) {
+            continue;
+        }
+        owners.insert(path, package.to_owned());
+    }
+    owners
+}
+
+fn protected_apt_packages(names: &[String]) -> HashSet<String> {
+    if names.is_empty() {
+        return HashSet::new();
+    }
+    let mut command = std::process::Command::new("dpkg-query");
+    command.args(["-W", "-f", "${Package}\t${Essential}\t${Priority}\n"]);
+    command.args(names);
+    let Ok(output) = command.output() else {
+        return HashSet::new();
+    };
+    parse_protected_packages(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_protected_packages(stdout: &str) -> HashSet<String> {
+    let mut protected = HashSet::new();
+    for line in stdout.lines() {
+        let mut parts = line.split('\t');
+        let Some(name) = parts.next().map(str::trim).filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let essential = parts.next().unwrap_or("").trim();
+        let priority = parts.next().unwrap_or("").trim();
+        if essential.eq_ignore_ascii_case("yes") || priority == "required" {
+            protected.insert(name.to_owned());
+        }
+    }
+    protected
+}
+
+fn remove_command(package: &InstalledPackage) -> Result<std::process::Command, String> {
+    if !valid_package_name(&package.name) {
+        return Err("invalid package name".into());
+    }
+    let mut command = match package.source {
+        PackageSource::Apt => {
+            let mut command = std::process::Command::new("pkexec");
+            command.args(["apt-get", "remove", "-y", "--", &package.name]);
+            command
+        }
+        PackageSource::Snap => {
+            let mut command = std::process::Command::new("pkexec");
+            command.args(["snap", "remove", &package.name]);
+            command
+        }
+        PackageSource::Flatpak { user } => {
+            let mut command = std::process::Command::new("flatpak");
+            command.args(["uninstall", "-y"]);
+            command.arg(if user { "--user" } else { "--system" });
+            command.arg(&package.name);
+            command
+        }
+    };
+    command.stdin(std::process::Stdio::null());
+    Ok(command)
+}
+
+fn remove_package(package: &InstalledPackage) -> Result<(), String> {
+    let output = remove_command(package)?
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let message = stderr
+        .lines()
+        .chain(stdout.lines())
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("package remove failed");
+    Err(message.trim().to_owned())
 }
 
 // ───────────────────────────── 分析残留 ─────────────────────────────
@@ -706,12 +922,22 @@ fn spots(home: &Path, system_roots: &[PathBuf]) -> Vec<Spot> {
             add(lib.join("Caches"), K::Cache, Vendor, false);
             add(lib.join("Logs"), K::Logs, Vendor, false);
             add(lib.join("Preferences"), K::Preferences, Standard, false);
-            add(lib.join("Preferences/ByHost"), K::Preferences, Standard, false);
+            add(
+                lib.join("Preferences/ByHost"),
+                K::Preferences,
+                Standard,
+                false,
+            );
             add(lib.join("Logs"), K::Logs, Standard, false);
             add(lib.join("Containers"), K::Container, Standard, false);
             add(lib.join("Group Containers"), K::Container, Contains, false);
             add(lib.join("Application Scripts"), K::Support, Standard, false);
-            add(lib.join("Saved Application State"), K::SavedState, Standard, false);
+            add(
+                lib.join("Saved Application State"),
+                K::SavedState,
+                Standard,
+                false,
+            );
             add(lib.join("HTTPStorages"), K::WebData, Standard, false);
             add(lib.join("WebKit"), K::WebData, Standard, false);
             add(lib.join("Cookies"), K::WebData, Standard, false);
@@ -725,7 +951,12 @@ fn spots(home: &Path, system_roots: &[PathBuf]) -> Vec<Spot> {
                 add(root.join("Preferences"), K::Preferences, Standard, true);
                 add(root.join("LaunchAgents"), K::LaunchItem, Standard, true);
                 add(root.join("LaunchDaemons"), K::LaunchItem, Standard, true);
-                add(root.join("PrivilegedHelperTools"), K::LaunchItem, Standard, true);
+                add(
+                    root.join("PrivilegedHelperTools"),
+                    K::LaunchItem,
+                    Standard,
+                    true,
+                );
             }
         }
         _ => {
@@ -759,6 +990,30 @@ pub fn is_app_running(app: &InstalledApp) -> bool {
             id.as_deref().is_some_and(|id| id == name) || app.name.to_lowercase() == name
         }
     })
+}
+
+/// 先用包管理器卸载软件本身，再把勾选的用户数据移到废纸篓。
+/// 包管理器失败或用户取消授权时，不再继续删数据。
+pub fn uninstall_app(app: &InstalledApp, files: &[AppFile]) -> CleanReport {
+    let mut report = CleanReport::default();
+    if let Some(package) = &app.package
+        && let Err(error) = remove_package(package)
+    {
+        report.failed += 1;
+        report
+            .errors
+            .push(format!("{}: {error}", package.command_label()));
+        return report;
+    }
+    if app.package.is_some() {
+        report.removed += 1;
+    }
+    let files = uninstall_files(files);
+    report.removed += files.removed;
+    report.failed += files.failed;
+    report.bytes = report.bytes.saturating_add(files.bytes);
+    report.errors.extend(files.errors);
+    report
 }
 
 /// 将勾选的文件移到废纸篓（可恢复）。需要管理员权限的系统级文件失败时会记录在报告里。
@@ -799,6 +1054,7 @@ mod tests {
             bytes: 100,
             total_bytes: 0,
             removable: true,
+            package: None,
             icon: None,
         }
     }
@@ -840,16 +1096,37 @@ mod tests {
             .collect();
 
         assert!(names.iter().any(|n| n.ends_with("Caches/com.demo.Notes")));
-        assert!(names.iter().any(|n| n.ends_with("Preferences/com.demo.Notes.plist")));
-        assert!(names.iter().any(|n| n.ends_with("Application Support/Notes Pro")));
-        assert!(names.iter().any(|n| n.contains("Group Containers/ABCDE.com.demo.Notes")));
+        assert!(
+            names
+                .iter()
+                .any(|n| n.ends_with("Preferences/com.demo.Notes.plist"))
+        );
+        assert!(
+            names
+                .iter()
+                .any(|n| n.ends_with("Application Support/Notes Pro"))
+        );
+        assert!(
+            names
+                .iter()
+                .any(|n| n.contains("Group Containers/ABCDE.com.demo.Notes"))
+        );
         assert!(names.iter().any(|n| n.ends_with(".notes pro")));
         assert!(!names.iter().any(|n| n.contains("Beta")), "{names:?}");
         assert!(!names.iter().any(|n| n.contains("com.other")), "{names:?}");
 
-        let by_name = |needle: &str| analysis.files.iter().find(|f| f.path.ends_with(needle)).unwrap();
+        let by_name = |needle: &str| {
+            analysis
+                .files
+                .iter()
+                .find(|f| f.path.ends_with(needle))
+                .unwrap()
+        };
         assert!(by_name("Caches/com.demo.Notes").selected);
-        assert!(!by_name("Application Support/Notes Pro").selected, "名称匹配默认不勾选");
+        assert!(
+            !by_name("Application Support/Notes Pro").selected,
+            "名称匹配默认不勾选"
+        );
         assert!(!by_name(".notes pro").selected);
         assert_eq!(analysis.files[0].kind, AppFileKind::Bundle);
     }
@@ -877,18 +1154,42 @@ mod tests {
             .iter()
             .map(|f| f.path.strip_prefix(home).unwrap().display().to_string())
             .collect();
-        assert!(paths.contains(&"Library/Application Support/Demo/Browser".to_owned()), "{paths:?}");
-        assert!(paths.contains(&"Library/Caches/Demo/Browser".to_owned()), "{paths:?}");
-        assert!(!paths.iter().any(|p| p.contains("Canary") || p.contains("Other")), "{paths:?}");
-        assert!(analysis.files.iter().filter(|f| f.kind != AppFileKind::Bundle).all(|f| !f.selected));
+        assert!(
+            paths.contains(&"Library/Application Support/Demo/Browser".to_owned()),
+            "{paths:?}"
+        );
+        assert!(
+            paths.contains(&"Library/Caches/Demo/Browser".to_owned()),
+            "{paths:?}"
+        );
+        assert!(
+            !paths
+                .iter()
+                .any(|p| p.contains("Canary") || p.contains("Other")),
+            "{paths:?}"
+        );
+        assert!(
+            analysis
+                .files
+                .iter()
+                .filter(|f| f.kind != AppFileKind::Bundle)
+                .all(|f| !f.selected)
+        );
     }
 
     #[test]
     fn reads_localized_strings_in_text_format() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("InfoPlist.strings");
-        fs::write(&file, "\"CFBundleDisplayName\" = \"京ME\";\n\"CFBundleName\" = \"ME\";\n").unwrap();
-        assert_eq!(read_strings_value(&file, "CFBundleDisplayName").as_deref(), Some("京ME"));
+        fs::write(
+            &file,
+            "\"CFBundleDisplayName\" = \"京ME\";\n\"CFBundleName\" = \"ME\";\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_strings_value(&file, "CFBundleDisplayName").as_deref(),
+            Some("京ME")
+        );
         assert_eq!(read_strings_value(&file, "Missing"), None);
     }
 
@@ -901,10 +1202,149 @@ mod tests {
             vendors: vec![],
             products: vec![],
         };
-        assert_eq!(match_entry("com.demo.Notes.plist", Matcher::Standard, &query), Some(true));
-        assert_eq!(match_entry("com.demo.Notes.ShipIt", Matcher::Standard, &query), Some(true));
-        assert_eq!(match_entry("notes pro", Matcher::Standard, &query), Some(false));
-        assert_eq!(match_entry("com.demo.NotesX", Matcher::Standard, &query), None);
+        assert_eq!(
+            match_entry("com.demo.Notes.plist", Matcher::Standard, &query),
+            Some(true)
+        );
+        assert_eq!(
+            match_entry("com.demo.Notes.ShipIt", Matcher::Standard, &query),
+            Some(true)
+        );
+        assert_eq!(
+            match_entry("notes pro", Matcher::Standard, &query),
+            Some(false)
+        );
+        assert_eq!(
+            match_entry("com.demo.NotesX", Matcher::Standard, &query),
+            None
+        );
         assert_eq!(match_entry("com.demo.Notes", Matcher::DotDir, &query), None);
+    }
+
+    #[test]
+    fn parses_dpkg_search_and_skips_ambiguous_owners() {
+        let owners = parse_dpkg_search(
+            "gnome-calculator: /usr/share/applications/org.gnome.Calculator.desktop\n\
+             foo, bar: /usr/share/applications/shared.desktop\n\
+             not a package: /tmp/x.desktop\n",
+        );
+        assert_eq!(
+            owners
+                .get(Path::new(
+                    "/usr/share/applications/org.gnome.Calculator.desktop"
+                ))
+                .map(String::as_str),
+            Some("gnome-calculator")
+        );
+        assert!(!owners.contains_key(Path::new("/usr/share/applications/shared.desktop")));
+    }
+
+    #[test]
+    fn required_packages_are_protected() {
+        let protected = parse_protected_packages("bash\tyes\trequired\nhtop\tno\toptional\n");
+        assert!(protected.contains("bash"));
+        assert!(!protected.contains("htop"));
+    }
+
+    #[test]
+    fn package_remove_commands_use_the_package_manager() {
+        let apt = InstalledPackage {
+            source: PackageSource::Apt,
+            name: "gnome-calculator".into(),
+        };
+        let command = remove_command(&apt).unwrap();
+        assert_eq!(command.get_program(), "pkexec");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["apt-get", "remove", "-y", "--", "gnome-calculator"]
+        );
+
+        let snap = InstalledPackage {
+            source: PackageSource::Snap,
+            name: "firefox".into(),
+        };
+        let command = remove_command(&snap).unwrap();
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["snap", "remove", "firefox"]
+        );
+
+        let flatpak = InstalledPackage {
+            source: PackageSource::Flatpak { user: true },
+            name: "com.example.App".into(),
+        };
+        let command = remove_command(&flatpak).unwrap();
+        assert_eq!(command.get_program(), "flatpak");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["uninstall", "-y", "--user", "com.example.App"]
+        );
+        assert!(
+            remove_command(&InstalledPackage {
+                source: PackageSource::Apt,
+                name: "bad name".into(),
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn reads_snap_and_flatpak_desktop_packages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let snap = tmp.path().join("firefox_firefox.desktop");
+        fs::write(
+            &snap,
+            "[Desktop Entry]\nType=Application\nName=Firefox\nX-SnapInstanceName=firefox\n",
+        )
+        .unwrap();
+        let app = read_desktop_entry(&snap, None).unwrap();
+        assert_eq!(
+            app.package,
+            Some(InstalledPackage {
+                source: PackageSource::Snap,
+                name: "firefox".into(),
+            })
+        );
+        assert!(!app.removable);
+
+        let flatpak_dir = tmp.path().join("flatpak/exports/share/applications");
+        fs::create_dir_all(&flatpak_dir).unwrap();
+        let flatpak = flatpak_dir.join("com.example.App.desktop");
+        fs::write(
+            &flatpak,
+            "[Desktop Entry]\nType=Application\nName=Example\nX-Flatpak=com.example.App\n",
+        )
+        .unwrap();
+        let app = read_desktop_entry(&flatpak, Some(tmp.path())).unwrap();
+        assert_eq!(
+            app.package,
+            Some(InstalledPackage {
+                source: PackageSource::Flatpak { user: true },
+                name: "com.example.App".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn attaches_apt_package_for_installed_desktop_file() {
+        let path = PathBuf::from("/usr/share/applications/org.gnome.Calculator.desktop");
+        if !path.is_file() {
+            return;
+        }
+        let mut apps = vec![demo_app(
+            &PathBuf::from("/"),
+            "org.gnome.Calculator",
+            "Calculator",
+        )];
+        apps[0].path = path;
+        apps[0].removable = false;
+        attach_apt_packages(&mut apps);
+        assert_eq!(
+            apps[0]
+                .package
+                .as_ref()
+                .map(|package| package.command_label()),
+            Some("apt remove gnome-calculator".to_owned())
+        );
     }
 }

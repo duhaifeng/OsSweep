@@ -6,14 +6,14 @@ mod scan;
 mod uninstall;
 
 pub use clean::{CleanMode, CleanReport, clean_items};
-pub use uninstall::{
-    AppAnalysis, AppFile, AppFileKind, InstalledApp, analyze_app, is_app_running,
-    list_installed_apps, uninstall_files,
-};
 pub use disk::{DiskOverview, disk_overview};
 pub use format::format_bytes;
 pub use platform::{Category, PlatformKind, current_platform};
 pub use scan::{ScanItem, ScanProgress, ScanReport, scan, scan_with_progress};
+pub use uninstall::{
+    AppAnalysis, AppFile, AppFileKind, InstalledApp, InstalledPackage, PackageSource, analyze_app,
+    is_app_running, list_installed_apps, uninstall_app, uninstall_files,
+};
 
 #[cfg(test)]
 mod tests {

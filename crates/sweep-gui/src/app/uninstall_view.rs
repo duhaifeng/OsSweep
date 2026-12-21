@@ -1,8 +1,6 @@
 //! 「应用卸载」页面：应用列表、残留分析、确认卸载。
 
-use super::{
-    OsSweepApp, Nav, empty_state, ellipsize, section_label, shorten_home,
-};
+use super::{Nav, OsSweepApp, ellipsize, empty_state, section_label, shorten_home};
 use crate::glyph::Glyph;
 use crate::i18n::Strings;
 use crate::icons::IconCache;
@@ -19,7 +17,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use sweep_core::{
     AppAnalysis, AppFile, CleanReport, InstalledApp, analyze_app, format_bytes, is_app_running,
-    list_installed_apps, uninstall_files,
+    list_installed_apps, uninstall_app,
 };
 
 const LIST_WIDTH: f32 = 300.0;
@@ -109,12 +107,13 @@ impl UninstallState {
             return;
         };
         let files: Vec<AppFile> = analysis.files.clone();
-        let name = analysis.app.name.clone();
+        let app = analysis.app.clone();
+        let name = app.name.clone();
         self.busy = true;
         let tx = self.channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let report = uninstall_files(&files);
+            let report = uninstall_app(&app, &files);
             let _ = tx.send(UninstallEvent::Done(name, report));
             ctx.request_repaint();
         });
@@ -140,10 +139,7 @@ impl UninstallState {
                     self.analysis = None;
                     reload = true;
                     message = Some(if report.failed == 0 {
-                        Strings::fill(
-                            strings.uninstalled,
-                            &[&name, &format_bytes(report.bytes)],
-                        )
+                        Strings::fill(strings.uninstalled, &[&name, &format_bytes(report.bytes)])
                     } else {
                         Strings::fill(
                             strings.uninstalled_partial,
@@ -160,11 +156,18 @@ impl UninstallState {
     }
 
     fn selected_bytes(&self) -> u64 {
-        self.analysis.as_ref().map_or(0, AppAnalysis::selected_bytes)
+        self.analysis
+            .as_ref()
+            .map_or(0, AppAnalysis::selected_bytes)
     }
 
     fn can_uninstall(&self) -> bool {
-        self.analysis.is_some() && self.selected_bytes() > 0 && !self.running && !self.busy
+        let Some(analysis) = &self.analysis else {
+            return false;
+        };
+        !self.running
+            && !self.busy
+            && (analysis.app.package.is_some() || analysis.selected_bytes() > 0)
     }
 }
 
@@ -172,14 +175,10 @@ impl OsSweepApp {
     pub(super) fn draw_uninstall(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let full = ui.available_rect_before_wrap();
         let gap = 24.0;
-        let list_rect = Rect::from_min_max(
-            full.min,
-            Pos2::new(full.left() + LIST_WIDTH, full.bottom()),
-        );
-        let detail_rect = Rect::from_min_max(
-            Pos2::new(list_rect.right() + gap, full.top()),
-            full.max,
-        );
+        let list_rect =
+            Rect::from_min_max(full.min, Pos2::new(full.left() + LIST_WIDTH, full.bottom()));
+        let detail_rect =
+            Rect::from_min_max(Pos2::new(list_rect.right() + gap, full.top()), full.max);
 
         ui.scope_builder(UiBuilder::new().max_rect(list_rect), |ui| {
             self.draw_app_list(ui, ctx);
@@ -192,7 +191,12 @@ impl OsSweepApp {
     fn draw_app_list(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let strings = self.t();
         let state = &mut self.uninstall;
-        ui.label(RichText::new(strings.uninstall).size(24.0).strong().color(TEXT));
+        ui.label(
+            RichText::new(strings.uninstall)
+                .size(24.0)
+                .strong()
+                .color(TEXT),
+        );
         ui.add_space(2.0);
         let count = state.apps.as_ref().map_or(0, Vec::len);
         ui.label(
@@ -324,7 +328,10 @@ impl OsSweepApp {
                 ui.add_space(4.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(&analysis.app.name).size(24.0).strong().color(TEXT),
+                        RichText::new(&analysis.app.name)
+                            .size(24.0)
+                            .strong()
+                            .color(TEXT),
                     )
                     .truncate(),
                 );
@@ -395,7 +402,17 @@ impl OsSweepApp {
             ui.add_space(12.0);
         }
 
-        if !analysis.app.removable {
+        if let Some(package) = &analysis.app.package {
+            ui.label(
+                RichText::new(Strings::fill(
+                    strings.package_remove_hint,
+                    &[&package.command_label()],
+                ))
+                .size(12.5)
+                .color(TEXT_FAINT),
+            );
+            ui.add_space(8.0);
+        } else if !analysis.app.removable {
             ui.label(
                 RichText::new(strings.system_package_hint)
                     .size(12.5)
@@ -453,7 +470,12 @@ impl OsSweepApp {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(RichText::new(strings.selected).size(12.0).color(TEXT_FAINT));
-                        ui.label(RichText::new(format_bytes(selected)).size(18.0).strong().color(TEXT));
+                        ui.label(
+                            RichText::new(format_bytes(selected))
+                                .size(18.0)
+                                .strong()
+                                .color(TEXT),
+                        );
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let label = if busy {
@@ -483,6 +505,11 @@ impl OsSweepApp {
         let selected = analysis.selected_bytes();
         let count = analysis.files.iter().filter(|f| f.selected).count();
         let has_system = analysis.files.iter().any(|f| f.selected && f.system_level);
+        let package_label = analysis
+            .app
+            .package
+            .as_ref()
+            .map(|package| package.command_label());
 
         egui::Modal::new(egui::Id::unique("confirm_uninstall"))
             .backdrop_color(Color32::from_black_alpha(150))
@@ -507,15 +534,33 @@ impl OsSweepApp {
                             .color(TEXT),
                     );
                     ui.add_space(2.0);
-                    ui.label(RichText::new(format_bytes(selected)).size(34.0).strong().color(TEXT));
                     ui.label(
-                        RichText::new(Strings::fill(
-                            strings.uninstall_confirm_hint,
-                            &[&count.to_string()],
-                        ))
+                        RichText::new(format_bytes(selected))
+                            .size(34.0)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    if count > 0 {
+                        ui.label(
+                            RichText::new(Strings::fill(
+                                strings.uninstall_confirm_hint,
+                                &[&count.to_string()],
+                            ))
                             .size(13.0)
                             .color(TEXT_DIM),
-                    );
+                        );
+                    }
+                    if let Some(package_label) = &package_label {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(Strings::fill(
+                                strings.package_remove_confirm,
+                                &[package_label],
+                            ))
+                            .size(13.0)
+                            .color(WARNING),
+                        );
+                    }
                     if has_system {
                         ui.add_space(6.0);
                         ui.label(
@@ -541,7 +586,9 @@ impl OsSweepApp {
 }
 
 fn badge_color(name: &str) -> Color32 {
-    let hash = name.bytes().fold(0_usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+    let hash = name.bytes().fold(0_usize, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(b as usize)
+    });
     BADGE_COLORS[hash % BADGE_COLORS.len()]
 }
 
@@ -555,14 +602,15 @@ fn initial_of(name: &str) -> String {
 /// 名称 / 大小 分段切换。
 fn sort_switch(ui: &mut Ui, sort: &mut SortKey, strings: &Strings) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(9), glass(8));
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(9), glass(8));
     let half = rect.width() / 2.0;
     for (index, (key, label)) in [
         (SortKey::Name, strings.sort_by_name),
         (SortKey::Size, strings.sort_by_size),
     ]
-        .into_iter()
-        .enumerate()
+    .into_iter()
+    .enumerate()
     {
         let cell = Rect::from_min_size(
             Pos2::new(rect.left() + half * index as f32, rect.top()),
@@ -572,9 +620,11 @@ fn sort_switch(ui: &mut Ui, sort: &mut SortKey, strings: &Strings) {
         let response = ui.interact(cell, ui.scope_id().with(("sort", index)), Sense::click());
         let active = *sort == key;
         if active {
-            ui.painter().rect_filled(cell, CornerRadius::same(7), glass(30));
+            ui.painter()
+                .rect_filled(cell, CornerRadius::same(7), glass(30));
         } else if response.hovered() {
-            ui.painter().rect_filled(cell, CornerRadius::same(7), glass(14));
+            ui.painter()
+                .rect_filled(cell, CornerRadius::same(7), glass(14));
         }
         ui.painter().text(
             cell.center(),
@@ -627,7 +677,13 @@ fn app_row(
             Rect::from_center_size(icon_center, vec2(36.0, 36.0)),
             texture,
         ),
-        None => theme::icon_badge(painter, icon_center, 18.0, badge_color(&app.name), &initial_of(&app.name)),
+        None => theme::icon_badge(
+            painter,
+            icon_center,
+            18.0,
+            badge_color(&app.name),
+            &initial_of(&app.name),
+        ),
     }
     let text_left = rect.left() + 58.0;
     let max_chars = ((rect.width() - 58.0 - 70.0) / 8.0) as usize;
@@ -641,7 +697,10 @@ fn app_row(
     painter.text(
         Pos2::new(text_left, rect.center().y + 11.0),
         Align2::LEFT_CENTER,
-        app.version.as_deref().map(|v| format!("v{v}")).unwrap_or_default(),
+        app.version
+            .as_deref()
+            .map(|v| format!("v{v}"))
+            .unwrap_or_default(),
         FontId::proportional(11.5),
         TEXT_FAINT,
     );
@@ -662,8 +721,15 @@ fn file_row(ui: &mut Ui, file: &mut AppFile, strings: &Strings) {
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
     let painter = ui.painter();
 
-    painter.rect_filled(rect, CornerRadius::same(14), glass(7 + (12.0 * hover) as u8));
-    let check = Rect::from_center_size(Pos2::new(rect.left() + 26.0, rect.center().y), vec2(20.0, 20.0));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(14),
+        glass(7 + (12.0 * hover) as u8),
+    );
+    let check = Rect::from_center_size(
+        Pos2::new(rect.left() + 26.0, rect.center().y),
+        vec2(20.0, 20.0),
+    );
     theme::check_box(painter, check, file.selected);
 
     let tag = if file.system_level {
@@ -718,7 +784,10 @@ fn file_row(ui: &mut Ui, file: &mut AppFile, strings: &Strings) {
     );
     if let Some(tag) = tag {
         let pill = Rect::from_center_size(
-            Pos2::new(rect.right() - 18.0 - 70.0 - tag_width / 2.0, rect.center().y),
+            Pos2::new(
+                rect.right() - 18.0 - 70.0 - tag_width / 2.0,
+                rect.center().y,
+            ),
             vec2(tag_width, 22.0),
         );
         painter.rect_filled(pill, CornerRadius::same(11), WARNING.gamma_multiply(0.16));

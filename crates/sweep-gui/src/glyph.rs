@@ -112,8 +112,14 @@ pub fn draw(painter: &Painter, center: Pos2, half: f32, color: Color32, glyph: G
             pen.open(&[(-0.3, 0.0), (-0.06, 0.28), (0.34, -0.22)]);
         }
         Glyph::Undo => {
-            let points: Vec<(f32, f32)> =
-                pen_ellipse(0.0, 0.1, 0.65, 0.65, -185f32.to_radians(), 30f32.to_radians());
+            let points: Vec<(f32, f32)> = pen_ellipse(
+                0.0,
+                0.1,
+                0.65,
+                0.65,
+                -185f32.to_radians(),
+                30f32.to_radians(),
+            );
             pen.open(&points);
             pen.open(&[(-0.98, 0.15), (-0.65, 0.5), (-0.32, 0.15)]);
         }
@@ -154,8 +160,10 @@ impl Pen<'_> {
     fn open(&self, points: &[(f32, f32)]) {
         let points = self.points(points);
         if let (Some(first), Some(last)) = (points.first(), points.last()) {
-            self.painter.circle_filled(*first, self.width / 2.0, self.color);
-            self.painter.circle_filled(*last, self.width / 2.0, self.color);
+            self.painter
+                .circle_filled(*first, self.width / 2.0, self.color);
+            self.painter
+                .circle_filled(*last, self.width / 2.0, self.color);
         }
         self.painter
             .add(Shape::line(points, Stroke::new(self.width, self.color)));
@@ -164,7 +172,8 @@ impl Pen<'_> {
     fn closed(&self, points: &[(f32, f32)]) {
         let points = self.points(points);
         for point in &points {
-            self.painter.circle_filled(*point, self.width / 2.0, self.color);
+            self.painter
+                .circle_filled(*point, self.width / 2.0, self.color);
         }
         self.painter.add(Shape::closed_line(
             points,

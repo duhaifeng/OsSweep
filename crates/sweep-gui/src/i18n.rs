@@ -18,7 +18,6 @@ impl Locale {
         }
     }
 
-
     pub fn parse(tag: &str) -> Option<Self> {
         let tag = tag.trim().replace('_', "-").to_ascii_lowercase();
         if tag.is_empty() || tag == "c" || tag == "posix" {
@@ -106,6 +105,8 @@ pub struct Strings {
     pub total_usage: &'static str,
     pub app_running: &'static str,
     pub system_package_hint: &'static str,
+    pub package_remove_hint: &'static str,
+    pub package_remove_confirm: &'static str,
     pub no_app_files_title: &'static str,
     pub no_app_files_hint: &'static str,
     pub exact_matches: &'static str,
@@ -248,7 +249,9 @@ const EN: Strings = Strings {
     pick_app_hint: "Choose an app on the left to inspect its bundle and leftover files.",
     total_usage: "Total size",
     app_running: "This app is running. Quit it first, then come back to uninstall.",
-    system_package_hint: "This is a system package. Remove the app itself with the package manager (apt, dnf, and similar). This tool only cleans its user data.",
+    system_package_hint: "This app is not registered with a package manager. Only its user data can be cleaned here.",
+    package_remove_hint: "The app itself will be removed with {}. Selected user data goes to the Trash.",
+    package_remove_confirm: "The app itself will be removed with {} and cannot be restored from the Trash.",
     no_app_files_title: "No related files found",
     no_app_files_hint: "This app has nothing to clean.",
     exact_matches: "Definitely belongs to this app",
@@ -339,7 +342,9 @@ const ZH_HANS: Strings = Strings {
     pick_app_hint: "在左侧选择应用，查看它的本体和散落在系统里的残留数据。",
     total_usage: "合计占用",
     app_running: "这个应用正在运行，请先退出，再回来卸载。",
-    system_package_hint: "这是系统软件包，应用本体请用包管理器卸载（如 apt、dnf）；这里只会清理它的用户数据。",
+    system_package_hint: "这个应用没有登记在包管理器里，这里只能清理它的用户数据。",
+    package_remove_hint: "将使用 {} 卸载这个软件。勾选的用户数据会移到废纸篓。",
+    package_remove_confirm: "软件本身会通过 {} 卸载，不能从废纸篓恢复。",
     no_app_files_title: "没有找到相关文件",
     no_app_files_hint: "这个应用没有可清理的内容。",
     exact_matches: "确定属于此应用",
@@ -376,7 +381,12 @@ const ZH_HANS: Strings = Strings {
 pub fn resolve(cli_lang: Option<&str>) -> Locale {
     cli_lang
         .and_then(Locale::parse)
-        .or_else(|| std::env::var("OSSWEEP_LANG").ok().as_deref().and_then(Locale::parse))
+        .or_else(|| {
+            std::env::var("OSSWEEP_LANG")
+                .ok()
+                .as_deref()
+                .and_then(Locale::parse)
+        })
         .or_else(load_saved)
         .unwrap_or_else(detect_system)
 }

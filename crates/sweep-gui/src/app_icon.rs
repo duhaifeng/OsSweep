@@ -10,7 +10,9 @@ const DOCK_ICON_SCALE: f32 = 0.83;
 
 /// 解码后的 RGBA 图标。
 fn decode_rgba() -> Option<image::RgbaImage> {
-    image::load_from_memory(PNG).ok().map(|image| image.into_rgba8())
+    image::load_from_memory(PNG)
+        .ok()
+        .map(|image| image.into_rgba8())
 }
 
 /// 给窗口用的图标数据。

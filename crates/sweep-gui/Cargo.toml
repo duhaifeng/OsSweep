@@ -16,4 +16,5 @@ eframe.workspace = true
 egui.workspace = true
 icns = "0.5.0"
 image = "0.25.10"
+resvg = { version = "0.51.0", default-features = false, features = ["svgz", "raster-images"] }
 sweep-core.workspace = true

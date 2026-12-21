@@ -1,9 +1,9 @@
+use crate::glyph::{self, Glyph};
 use egui::epaint::{Mesh, Shadow};
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Pos2, Rect, Response, Sense,
-    Shape, Stroke, StrokeKind, Ui, Vec2, vec2,
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Pos2, Rect, Response, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2, vec2,
 };
-use crate::glyph::{self, Glyph};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub const TEXT: Color32 = Color32::from_rgb(245, 242, 255);
@@ -77,7 +77,11 @@ pub fn paint_background(painter: &Painter, rect: Rect) {
 
     let glow = Pos2::new(rect.right() - 160.0, rect.top() + 120.0);
     for step in 0..10 {
-        painter.circle_filled(glow, 60.0 + step as f32 * 28.0, ACCENT_A.gamma_multiply(0.012));
+        painter.circle_filled(
+            glow,
+            60.0 + step as f32 * 28.0,
+            ACCENT_A.gamma_multiply(0.012),
+        );
     }
 }
 
@@ -110,7 +114,11 @@ pub fn gradient_circle(painter: &Painter, center: Pos2, radius: f32, from: Color
         mesh.add_triangle(0, 1 + index, 1 + (index + 1) % SEGMENTS);
     }
     painter.add(Shape::mesh(mesh));
-    painter.circle_stroke(center, radius, Stroke::new(1.0, from.lerp_to_gamma(to, 0.5)));
+    painter.circle_stroke(
+        center,
+        radius,
+        Stroke::new(1.0, from.lerp_to_gamma(to, 0.5)),
+    );
 }
 
 pub fn arc(painter: &Painter, center: Pos2, radius: f32, start: f32, sweep: f32, stroke: Stroke) {
@@ -162,9 +170,15 @@ pub fn primary_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
         .layout_no_wrap(text.to_owned(), font.clone(), TEXT)
         .size()
         .x;
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, response) = ui.allocate_exact_size(vec2(width + 48.0, 44.0), sense);
-    let hover = ui.ctx().animate_bool(response.id, enabled && response.hovered());
+    let hover = ui
+        .ctx()
+        .animate_bool(response.id, enabled && response.hovered());
     let painter = ui.painter();
 
     if enabled {
@@ -180,7 +194,13 @@ pub fn primary_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
             ACCENT_A.lerp_to_gamma(Color32::WHITE, 0.12 * hover),
             ACCENT_B.lerp_to_gamma(Color32::WHITE, 0.12 * hover),
         );
-        painter.text(rect.center(), Align2::CENTER_CENTER, text, font, Color32::WHITE);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            font,
+            Color32::WHITE,
+        );
         response.on_hover_cursor(CursorIcon::PointingHand)
     } else {
         painter.rect_filled(rect, CornerRadius::same(13), glass(14));
@@ -196,11 +216,21 @@ pub fn ghost_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
         .layout_no_wrap(text.to_owned(), font.clone(), TEXT)
         .size()
         .x;
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, response) = ui.allocate_exact_size(vec2(width + 36.0, 44.0), sense);
-    let hover = ui.ctx().animate_bool(response.id, enabled && response.hovered());
+    let hover = ui
+        .ctx()
+        .animate_bool(response.id, enabled && response.hovered());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(13), glass(14 + (16.0 * hover) as u8));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(13),
+        glass(14 + (16.0 * hover) as u8),
+    );
     painter.rect_stroke(rect, CornerRadius::same(13), border(), StrokeKind::Inside);
     let color = if enabled { TEXT } else { TEXT_FAINT };
     painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
@@ -243,10 +273,22 @@ fn rounded_rect_points(rect: Rect, radius: f32) -> Vec<Pos2> {
     const STEPS: usize = 8;
     let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
     let corners = [
-        (Pos2::new(rect.right() - radius, rect.top() + radius), -FRAC_PI_2),
-        (Pos2::new(rect.right() - radius, rect.bottom() - radius), 0.0),
-        (Pos2::new(rect.left() + radius, rect.bottom() - radius), FRAC_PI_2),
-        (Pos2::new(rect.left() + radius, rect.top() + radius), FRAC_PI_2 * 2.0),
+        (
+            Pos2::new(rect.right() - radius, rect.top() + radius),
+            -FRAC_PI_2,
+        ),
+        (
+            Pos2::new(rect.right() - radius, rect.bottom() - radius),
+            0.0,
+        ),
+        (
+            Pos2::new(rect.left() + radius, rect.bottom() - radius),
+            FRAC_PI_2,
+        ),
+        (
+            Pos2::new(rect.left() + radius, rect.top() + radius),
+            FRAC_PI_2 * 2.0,
+        ),
     ];
     let mut points = Vec::with_capacity(corners.len() * (STEPS + 1));
     for (center, start) in corners {

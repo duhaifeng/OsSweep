@@ -2,8 +2,7 @@ use crate::flags;
 use crate::glyph::{self, Glyph};
 use crate::i18n::{self, Locale, Strings};
 use crate::theme::{
-    self, ACCENT_A, ACCENT_B, TEXT, TEXT_DIM, TEXT_FAINT, glass, ghost_button,
-    primary_button,
+    self, ACCENT_A, ACCENT_B, TEXT, TEXT_DIM, TEXT_FAINT, ghost_button, glass, primary_button,
 };
 use egui::{
     Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Layout, Margin, Pos2, Rect,
@@ -333,7 +332,14 @@ impl OsSweepApp {
         ui.spacing_mut().item_spacing.y = 4.0;
 
         let total = self.report.as_ref().map(|_| self.stats(None).total);
-        self.nav_item(ui, Nav::Overview, Glyph::Scan, strings.smart_scan, ACCENT_A, total);
+        self.nav_item(
+            ui,
+            Nav::Overview,
+            Glyph::Scan,
+            strings.smart_scan,
+            ACCENT_A,
+            total,
+        );
         self.nav_item(
             ui,
             Nav::Uninstall,
@@ -344,7 +350,10 @@ impl OsSweepApp {
         );
         for category in CATEGORIES {
             let (glyph, color) = category_style(category);
-            let size = self.report.as_ref().map(|_| self.stats(Some(category)).total);
+            let size = self
+                .report
+                .as_ref()
+                .map(|_| self.stats(Some(category)).total);
             self.nav_item(
                 ui,
                 Nav::Category(category),
@@ -408,7 +417,9 @@ impl OsSweepApp {
                 .size()
                 .x
         });
-        let label_width = (rect.width() - 48.0 - 12.0 - size_width - if size_text.is_some() { 8.0 } else { 0.0 }).max(24.0);
+        let label_width =
+            (rect.width() - 48.0 - 12.0 - size_width - if size_text.is_some() { 8.0 } else { 0.0 })
+                .max(24.0);
         painter.text(
             Pos2::new(rect.left() + 48.0, rect.center().y),
             Align2::LEFT_CENTER,
@@ -447,7 +458,11 @@ impl OsSweepApp {
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                     glyph::draw(ui.painter(), rect.center(), 7.5, TEXT_DIM, Glyph::Disk);
-                    ui.label(RichText::new(strings.system_disk).size(13.0).color(TEXT_DIM));
+                    ui.label(
+                        RichText::new(strings.system_disk)
+                            .size(13.0)
+                            .color(TEXT_DIM),
+                    );
                 });
                 ui.label(
                     RichText::new(Strings::fill(
@@ -491,7 +506,12 @@ impl OsSweepApp {
         let top = ((ui.available_height() - 470.0) / 2.0).max(12.0);
         ui.vertical_centered(|ui| {
             ui.add_space(top);
-            ui.label(RichText::new(strings.welcome_title).size(30.0).strong().color(TEXT));
+            ui.label(
+                RichText::new(strings.welcome_title)
+                    .size(30.0)
+                    .strong()
+                    .color(TEXT),
+            );
             ui.add_space(4.0);
             ui.label(
                 RichText::new(strings.welcome_subtitle)
@@ -524,18 +544,28 @@ impl OsSweepApp {
         };
         ui.vertical_centered(|ui| {
             ui.add_space(top);
-            ui.label(RichText::new(strings.scanning).size(28.0).strong().color(TEXT));
+            ui.label(
+                RichText::new(strings.scanning)
+                    .size(28.0)
+                    .strong()
+                    .color(TEXT),
+            );
             ui.add_space(4.0);
             ui.label(
                 RichText::new(Strings::fill(
                     strings.found_reclaimable,
                     &[&format_bytes(self.progress.bytes_found)],
                 ))
-                    .size(14.0)
-                    .color(TEXT_DIM),
+                .size(14.0)
+                .color(TEXT_DIM),
             );
             ui.add_space(34.0);
-            scan_orb(ui, &format!("{:.0}%", fraction * 100.0), Some(fraction), true);
+            scan_orb(
+                ui,
+                &format!("{:.0}%", fraction * 100.0),
+                Some(fraction),
+                true,
+            );
             ui.add_space(28.0);
             ui.scope(|ui| {
                 ui.set_max_width(560.0);
@@ -564,7 +594,12 @@ impl OsSweepApp {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(RichText::new(strings.scan_done).size(14.0).color(TEXT_DIM));
-                ui.label(RichText::new(format_bytes(all.total)).size(46.0).strong().color(TEXT));
+                ui.label(
+                    RichText::new(format_bytes(all.total))
+                        .size(46.0)
+                        .strong()
+                        .color(TEXT),
+                );
                 ui.label(
                     RichText::new(Strings::fill(
                         strings.scan_summary,
@@ -684,7 +719,12 @@ impl OsSweepApp {
         ui.add_space(20.0);
 
         if self.report.is_none() {
-            empty_state(ui, Glyph::Search, strings.no_scan_title, strings.no_scan_hint);
+            empty_state(
+                ui,
+                Glyph::Search,
+                strings.no_scan_title,
+                strings.no_scan_hint,
+            );
             ui.vertical_centered(|ui| {
                 if primary_button(ui, strings.start_scan, !self.scanning).clicked() {
                     self.start_scan(ctx);
@@ -767,9 +807,19 @@ impl OsSweepApp {
                     theme::gradient_circle(ui.painter(), rect.center(), 30.0, ACCENT_A, ACCENT_B);
                     theme::sparkle(ui.painter(), rect.center(), 16.0, Color32::WHITE);
                     ui.add_space(10.0);
-                    ui.label(RichText::new(strings.confirm_clean).size(20.0).strong().color(TEXT));
+                    ui.label(
+                        RichText::new(strings.confirm_clean)
+                            .size(20.0)
+                            .strong()
+                            .color(TEXT),
+                    );
                     ui.add_space(2.0);
-                    ui.label(RichText::new(format_bytes(selected)).size(34.0).strong().color(TEXT));
+                    ui.label(
+                        RichText::new(format_bytes(selected))
+                            .size(34.0)
+                            .strong()
+                            .color(TEXT),
+                    );
                     ui.label(
                         RichText::new(strings.confirm_clean_hint)
                             .size(13.0)
@@ -811,7 +861,8 @@ impl OsSweepApp {
                     .inner_margin(Margin::symmetric(20, 12))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                             glyph::draw(ui.painter(), rect.center(), 7.0, ACCENT_A, Glyph::Check);
                             ui.label(RichText::new(message).size(14.0).color(TEXT));
                         });
@@ -822,9 +873,15 @@ impl OsSweepApp {
 
 fn scan_orb(ui: &mut Ui, label: &str, progress: Option<f32>, spinning: bool) -> egui::Response {
     let clickable = progress.is_none();
-    let sense = if clickable { Sense::click() } else { Sense::hover() };
+    let sense = if clickable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, response) = ui.allocate_exact_size(vec2(240.0, 240.0), sense);
-    let hover = ui.ctx().animate_bool(response.id, clickable && response.hovered());
+    let hover = ui
+        .ctx()
+        .animate_bool(response.id, clickable && response.hovered());
     let painter = ui.painter();
     let center = rect.center();
 
@@ -896,7 +953,12 @@ fn feature_chips(ui: &mut Ui, chips: &[(Glyph, &str)]) {
     for ((glyph, text), chip_width) in chips.iter().zip(widths) {
         let rect = Rect::from_min_size(Pos2::new(left, row.top()), vec2(chip_width, 40.0));
         painter.rect_filled(rect, CornerRadius::same(20), glass(12));
-        painter.rect_stroke(rect, CornerRadius::same(20), theme::border(), StrokeKind::Inside);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(20),
+            theme::border(),
+            StrokeKind::Inside,
+        );
         glyph::draw(
             painter,
             Pos2::new(rect.left() + 24.0, rect.center().y),
@@ -927,11 +989,18 @@ fn category_card(
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
     let painter = ui.painter();
 
-    painter.rect_filled(rect, CornerRadius::same(16), glass(10 + (10.0 * hover) as u8));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(16),
+        glass(10 + (10.0 * hover) as u8),
+    );
     painter.rect_stroke(
         rect,
         CornerRadius::same(16),
-        Stroke::new(1.0, glass(22).lerp_to_gamma(color.gamma_multiply(0.6), hover)),
+        Stroke::new(
+            1.0,
+            glass(22).lerp_to_gamma(color.gamma_multiply(0.6), hover),
+        ),
         StrokeKind::Inside,
     );
     theme::glyph_badge(
@@ -971,8 +1040,15 @@ fn item_row(ui: &mut Ui, item: &mut ScanItem) {
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
     let painter = ui.painter();
 
-    painter.rect_filled(rect, CornerRadius::same(14), glass(7 + (12.0 * hover) as u8));
-    let check = Rect::from_center_size(Pos2::new(rect.left() + 26.0, rect.center().y), vec2(20.0, 20.0));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(14),
+        glass(7 + (12.0 * hover) as u8),
+    );
+    let check = Rect::from_center_size(
+        Pos2::new(rect.left() + 26.0, rect.center().y),
+        vec2(20.0, 20.0),
+    );
     theme::check_box(painter, check, item.selected);
     theme::glyph_badge(
         painter,
@@ -994,7 +1070,10 @@ fn item_row(ui: &mut Ui, item: &mut ScanItem) {
     painter.text(
         Pos2::new(text_left, rect.top() + 42.0),
         Align2::LEFT_CENTER,
-        ellipsize(&shorten_home(&item.path.display().to_string()), (text_width / 6.4) as usize),
+        ellipsize(
+            &shorten_home(&item.path.display().to_string()),
+            (text_width / 6.4) as usize,
+        ),
         FontId::proportional(11.5),
         TEXT_FAINT,
     );
@@ -1051,7 +1130,11 @@ fn sidebar_link(ui: &mut Ui, text: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     let hover = ui.ctx().animate_bool(response.id, response.hovered());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(10), glass(8 + (14.0 * hover) as u8));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(10),
+        glass(8 + (14.0 * hover) as u8),
+    );
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -1085,7 +1168,12 @@ fn shorten_home(path: &str) -> String {
 }
 
 fn fit_width(painter: &egui::Painter, text: &str, font: FontId, max_width: f32) -> String {
-    if painter.layout_no_wrap(text.to_owned(), font.clone(), TEXT).size().x <= max_width {
+    if painter
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT)
+        .size()
+        .x
+        <= max_width
+    {
         return text.to_owned();
     }
     let mut chars: Vec<char> = text.chars().collect();
@@ -1093,7 +1181,12 @@ fn fit_width(painter: &egui::Painter, text: &str, font: FontId, max_width: f32) 
         chars.pop();
         let mut candidate: String = chars.iter().collect();
         candidate.push('…');
-        if painter.layout_no_wrap(candidate.clone(), font.clone(), TEXT).size().x <= max_width {
+        if painter
+            .layout_no_wrap(candidate.clone(), font.clone(), TEXT)
+            .size()
+            .x
+            <= max_width
+        {
             return candidate;
         }
     }
@@ -1112,4 +1205,3 @@ fn ellipsize(text: &str, max_chars: usize) -> String {
     out.extend(&chars[chars.len() - tail..]);
     out
 }
-
