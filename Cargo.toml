@@ -3,7 +3,7 @@ members = ["crates/sweep-core", "crates/sweep-gui"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 authors = ["ethan hunt"]
