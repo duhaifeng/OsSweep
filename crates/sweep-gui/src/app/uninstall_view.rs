@@ -571,16 +571,14 @@ impl OsSweepApp {
                     }
                     ui.add_space(22.0);
                 });
-                ui.columns(2, |columns| {
-                    columns[0].with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ghost_button(ui, strings.cancel, true).clicked() {
-                            self.uninstall.confirm = false;
-                        }
-                    });
-                    if primary_button(&mut columns[1], strings.confirm_uninstall, true).clicked() {
-                        self.uninstall.start_uninstall(ctx);
-                    }
-                });
+                let (cancel, confirm) =
+                    theme::dialog_action_row(ui, strings.cancel, strings.confirm_uninstall);
+                if cancel.clicked() {
+                    self.uninstall.confirm = false;
+                }
+                if confirm.clicked() {
+                    self.uninstall.start_uninstall(ctx);
+                }
             });
     }
 }
@@ -802,5 +800,42 @@ fn file_row(ui: &mut Ui, file: &mut AppFile, strings: &Strings) {
 
     if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         file.selected = !file.selected;
+    }
+}
+
+#[cfg(test)]
+mod confirm_dialog_layout_tests {
+    use super::*;
+    use crate::theme::{self, dialog_action_row};
+    use egui::{Context, RawInput, vec2};
+
+    #[test]
+    fn confirm_and_cancel_stay_aligned_when_dialog_row_has_extra_height() {
+        let ctx = Context::default();
+        theme::apply(&ctx);
+        crate::fonts::install(&ctx);
+
+        let mut cancel = Rect::NOTHING;
+        let mut confirm = Rect::NOTHING;
+        let mut input = RawInput::default();
+        input.screen_rect = Some(Rect::from_min_size(Default::default(), vec2(1080.0, 720.0)));
+        let mut output = ctx.run_ui(input, |ui| {
+            ui.set_width(380.0);
+            ui.set_min_height(220.0);
+            let (cancel_response, confirm_response) =
+                dialog_action_row(ui, "Cancel", "Confirm uninstall");
+            cancel = cancel_response.rect;
+            confirm = confirm_response.rect;
+        });
+        output.textures_delta.clear();
+
+        assert!(
+            (cancel.center().y - confirm.center().y).abs() < 0.5,
+            "Cancel {cancel:?} and Confirm {confirm:?} should share the same vertical center"
+        );
+        assert!(
+            (cancel.top() - confirm.top()).abs() < 0.5,
+            "Cancel {cancel:?} and Confirm {confirm:?} should share the same top edge"
+        );
     }
 }

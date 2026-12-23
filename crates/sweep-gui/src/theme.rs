@@ -241,6 +241,38 @@ pub fn ghost_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
     }
 }
 
+/// 确认弹窗底部的取消 / 确认按钮行。
+pub fn dialog_action_row(
+    ui: &mut Ui,
+    cancel: &str,
+    confirm: &str,
+) -> (egui::Response, egui::Response) {
+    let mut cancel_response = None;
+    let mut confirm_response = None;
+    ui.horizontal(|ui| {
+        let spacing = ui.spacing().item_spacing.x;
+        let col = ((ui.available_width() - spacing) / 2.0).max(0.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(col, 44.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                cancel_response = Some(ghost_button(ui, cancel, true));
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(col, 44.0),
+            egui::Layout::top_down_justified(egui::Align::LEFT),
+            |ui| {
+                confirm_response = Some(primary_button(ui, confirm, true));
+            },
+        );
+    });
+    (
+        cancel_response.expect("cancel button"),
+        confirm_response.expect("confirm button"),
+    )
+}
+
 pub fn check_box(painter: &Painter, rect: Rect, checked: bool) {
     if checked {
         rounded_gradient(painter, rect, 6.0, ACCENT_A, ACCENT_B);

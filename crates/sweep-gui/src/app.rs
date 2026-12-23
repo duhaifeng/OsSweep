@@ -827,16 +827,14 @@ impl OsSweepApp {
                     );
                     ui.add_space(22.0);
                 });
-                ui.columns(2, |columns| {
-                    columns[0].with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ghost_button(ui, strings.cancel, true).clicked() {
-                            self.confirm_clean = false;
-                        }
-                    });
-                    if primary_button(&mut columns[1], strings.confirm_clean, true).clicked() {
-                        self.start_clean(ctx);
-                    }
-                });
+                let (cancel, confirm) =
+                    theme::dialog_action_row(ui, strings.cancel, strings.confirm_clean);
+                if cancel.clicked() {
+                    self.confirm_clean = false;
+                }
+                if confirm.clicked() {
+                    self.start_clean(ctx);
+                }
             });
     }
 
